@@ -1,0 +1,33 @@
+name: CI / Documentation language
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**/*.md"
+      - "**/*.mdx"
+      - ".github/workflows/language-check.yml"
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  language:
+    name: Documentation language
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout service repository
+        uses: actions/checkout@v4
+      - name: Checkout ecosystem validation tools
+        uses: actions/checkout@v4
+        with:
+          repository: mrturo-pf/pf-base
+          path: ecosystem-root
+      - name: Validate Markdown language
+        run: |
+          python3 ecosystem-root/scripts/quality/check-language.py --all --mode markdown
+          python3 ecosystem-root/scripts/quality/check-language.py --all --mode comments
+          python3 ecosystem-root/scripts/quality/check-language.py --all --mode user-facing --report
