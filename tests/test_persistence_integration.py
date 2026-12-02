@@ -1,0 +1,280 @@
+"""PostgreSQL integration tests for the local user repository."""
+
+import os
+from datetime import UTC, datetime
+
+import pytest
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from user_service.api_types import (
+    InvitationAcceptRequest,
+    InvitationCreateRequest,
+    IntrospectionRequest,
+    WorkspaceCreateRequest,
+)
+from user_service.job import process_batch
+from user_service.persistence import (
+    IdentityActionOutboxModel,
+    SqlAlchemyInvitationRepository,
+    SqlAlchemyUserRepository,
+    SqlAlchemyWorkspaceRepository,
+    UserModel,
+    WorkspaceMemberModel,
+    WorkspaceInvitationModel,
+    WorkspaceModel,
+)
+
+pytestmark = pytest.mark.skipif(
+    not os.getenv("PF_SVC_USER_DATABASE_URL"),
+    reason="PF_SVC_USER_DATABASE_URL is required for PostgreSQL integration tests",
+)
+
+
+@pytest.mark.asyncio
+async def test_jit_provisioning_is_idempotent_and_never_reactivates() -> None:
+    """JIT persists one normalized user and preserves a disabled status."""
+    database_url = os.environ["PF_SVC_USER_DATABASE_URL"]
+    engine = create_async_engine(database_url)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    identity_uid = "integration-test-user"
+
+    try:
+        async with session_factory() as session:
+            await session.execute(
+                delete(UserModel).where(UserModel.identity_uid == identity_uid)
+            )
+            await session.commit()
+            request = IntrospectionRequest(
+                identity_uid=identity_uid,
+                email=" Owner@Example.COM ",
+                email_verified=True,
+            )
+            repository = SqlAlchemyUserRepository(session)
+
+            first = await repository.introspect(request)
+            second = await repository.introspect(request)
+
+            assert first.user_id == second.user_id
+            assert first.status == second.status == "ACTIVE"
+            row = (
+                await session.execute(
+                    select(UserModel).where(UserModel.identity_uid == identity_uid)
+                )
+            ).scalar_one()
+            assert row.email == "owner@example.com"
+
+            await session.execute(
+                update(UserModel)
+                .where(UserModel.identity_uid == identity_uid)
+                .values(status="DISABLED")
+            )
+            await session.commit()
+
+            disabled = await repository.introspect(request)
+            assert disabled.status == "DISABLED"
+            assert disabled.provisioned is False
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_workspace_crud_enforces_membership_and_archival() -> None:
+    """Workspace lifecycle and membership visibility are transactional."""
+    database_url = os.environ["PF_SVC_USER_DATABASE_URL"]
+    engine = create_async_engine(database_url)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    try:
+        async with session_factory() as session:
+            await session.execute(delete(WorkspaceInvitationModel))
+            await session.execute(delete(WorkspaceMemberModel))
+            await session.execute(delete(WorkspaceModel))
+            await session.execute(delete(WorkspaceInvitationModel))
+            await session.execute(delete(WorkspaceMemberModel))
+            await session.execute(delete(WorkspaceModel))
+            await session.execute(delete(IdentityActionOutboxModel))
+            await session.execute(delete(UserModel))
+            await session.commit()
+            user = await SqlAlchemyUserRepository(session).introspect(
+                IntrospectionRequest(
+                    identity_uid="workspace-integration-owner",
+                    email="owner@example.com",
+                    email_verified=True,
+                )
+            )
+            repository = SqlAlchemyWorkspaceRepository(session)
+            workspace = await repository.create(
+                user.user_id, WorkspaceCreateRequest(name="  Family finances  ")
+            )
+
+            assert workspace.name == "Family finances"
+            assert workspace.is_administrator is True
+            assert [
+                item.id for item in await repository.list_for_user(user.user_id)
+            ] == [workspace.id]
+            assert await repository.get(user.user_id, workspace.id) == workspace
+
+            archived = await repository.archive(user.user_id, workspace.id)
+            assert archived.status == "ARCHIVED"
+            assert archived.name == "Family finances"
+            assert await repository.list_for_user(user.user_id) == []
+            with pytest.raises(LookupError, match="WORKSPACE_NOT_FOUND"):
+                await repository.get(user.user_id + 999, workspace.id)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_invitation_requires_matching_verified_email_and_is_single_use() -> None:
+    """Invitations normalize email and cannot be accepted twice."""
+    engine = create_async_engine(os.environ["PF_SVC_USER_DATABASE_URL"])
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with session_factory() as session:
+            await session.execute(delete(WorkspaceInvitationModel))
+            await session.execute(delete(WorkspaceMemberModel))
+            await session.execute(delete(WorkspaceModel))
+            await session.execute(delete(WorkspaceInvitationModel))
+            await session.execute(delete(WorkspaceMemberModel))
+            await session.execute(delete(WorkspaceModel))
+            await session.execute(delete(IdentityActionOutboxModel))
+            await session.execute(delete(UserModel))
+            await session.commit()
+            users = SqlAlchemyUserRepository(session)
+            owner = await users.introspect(
+                IntrospectionRequest(
+                    identity_uid="invite-owner",
+                    email="owner@example.com",
+                    email_verified=True,
+                )
+            )
+            invitee = await users.introspect(
+                IntrospectionRequest(
+                    identity_uid="invite-target",
+                    email="invitee@example.com",
+                    email_verified=True,
+                )
+            )
+            workspace = await SqlAlchemyWorkspaceRepository(session).create(
+                owner.user_id, WorkspaceCreateRequest(name="Invitations")
+            )
+            repository = SqlAlchemyInvitationRepository(session)
+            invitation = await repository.create(
+                owner.user_id,
+                workspace.id,
+                InvitationCreateRequest(email=" Invitee@Example.COM "),
+            )
+            assert invitation.normalized_email == "invitee@example.com"
+            with pytest.raises(LookupError, match="INVITATION_NOT_FOUND"):
+                await repository.accept(
+                    invitee.user_id,
+                    InvitationAcceptRequest(
+                        token=invitation.token,
+                        email="other@example.com",
+                        email_verified=True,
+                    ),
+                )
+            assert (
+                await repository.accept(
+                    invitee.user_id,
+                    InvitationAcceptRequest(
+                        token=invitation.token,
+                        email="invitee@example.com",
+                        email_verified=True,
+                    ),
+                )
+                == workspace.id
+            )
+            with pytest.raises(LookupError, match="INVITATION_NOT_FOUND"):
+                await repository.accept(
+                    invitee.user_id,
+                    InvitationAcceptRequest(
+                        token=invitation.token,
+                        email="invitee@example.com",
+                        email_verified=True,
+                    ),
+                )
+    finally:
+        await engine.dispose()
+
+
+class FakeIdentityPlatformClient:
+    """Deterministic Identity Platform fake for worker integration tests."""
+
+    def __init__(self, fail_once: bool = False) -> None:
+        """Configure whether the first disable operation should fail."""
+        self.fail_once = fail_once
+        self.disabled: list[str] = []
+        self.revoked: list[str] = []
+
+    def disable_user(self, identity_uid: str) -> None:
+        """Record a disable operation or raise the configured transient failure."""
+        if self.fail_once:
+            self.fail_once = False
+            raise RuntimeError("temporary identity outage")
+        self.disabled.append(identity_uid)
+
+    def revoke_refresh_tokens(self, identity_uid: str) -> None:
+        """Record a refresh-token revocation."""
+        self.revoked.append(identity_uid)
+
+
+@pytest.mark.asyncio
+async def test_outbox_worker_retries_failed_identity_actions() -> None:
+    """Worker retries failures and completes both identity actions."""
+    engine = create_async_engine(os.environ["PF_SVC_USER_DATABASE_URL"])
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with session_factory() as session:
+            await session.execute(delete(WorkspaceInvitationModel))
+            await session.execute(delete(WorkspaceMemberModel))
+            await session.execute(delete(WorkspaceModel))
+            await session.execute(delete(IdentityActionOutboxModel))
+            await session.execute(delete(UserModel))
+            await session.commit()
+            user = await SqlAlchemyUserRepository(session).introspect(
+                IntrospectionRequest(
+                    identity_uid="outbox-worker-user",
+                    email="worker@example.com",
+                    email_verified=True,
+                )
+            )
+            session.add_all(
+                [
+                    IdentityActionOutboxModel(
+                        user_id=user.user_id,
+                        action_type="DISABLE_IDENTITY",
+                        idempotency_key="test-disable-worker",
+                        available_at=datetime.now(UTC),
+                    ),
+                    IdentityActionOutboxModel(
+                        user_id=user.user_id,
+                        action_type="REVOKE_REFRESH_TOKENS",
+                        idempotency_key="test-revoke-worker",
+                        available_at=datetime.now(UTC),
+                    ),
+                ]
+            )
+            await session.commit()
+            fake = FakeIdentityPlatformClient(fail_once=True)
+            assert await process_batch(session, fake, 10) == 1
+            failed = list(
+                await session.scalars(
+                    select(IdentityActionOutboxModel).where(
+                        IdentityActionOutboxModel.status == "FAILED"
+                    )
+                )
+            )
+            assert len(failed) == 1
+            failed[0].available_at = datetime.now(UTC)
+            await session.commit()
+            assert await process_batch(session, fake, 10) == 1
+            statuses = set(
+                await session.scalars(select(IdentityActionOutboxModel.status))
+            )
+            assert statuses == {"COMPLETED"}
+            assert fake.disabled == ["outbox-worker-user"]
+            assert fake.revoked == ["outbox-worker-user"]
+    finally:
+        await engine.dispose()
