@@ -1,6 +1,7 @@
 """HTTP contract schemas for pf-svc-user."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -28,6 +29,14 @@ class IntrospectionResponse(BaseModel):
     user_id: int | None
     status: str
     provisioned: bool
+
+
+class SelfDeactivationRequest(BaseModel):
+    """Explicit confirmation required for self-deactivation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirm: Literal[True]
 
 
 class WorkspaceCreateRequest(BaseModel):

@@ -60,11 +60,25 @@ class UserModel(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE")
 
 
+class RegistrationAllowlistModel(Base):
+    """ORM mapping for the closed registration allowlist."""
+
+    __tablename__ = "USR_REGISTRATION_ALLOWLIST"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    normalized_email: Mapped[str] = mapped_column(String(320), nullable=False)
+    is_active: Mapped[bool] = mapped_column(nullable=False, default=True)
+
+
 class UserRepository(Protocol):
-    """Port for idempotent identity lookup and provisioning."""
+    """Port for identity lookup, provisioning, and lifecycle operations."""
 
     async def introspect(self, request: IntrospectionRequest) -> IntrospectionResponse:
         """Return or provision a local user identity."""
+        ...
+
+    async def deactivate_self(self, user_id: int) -> None:
+        """Disable the caller and enqueue external identity actions."""
         ...
 
 
@@ -138,26 +152,50 @@ class SqlAlchemyUserRepository:
     session: AsyncSession
 
     async def introspect(self, request: IntrospectionRequest) -> IntrospectionResponse:
-        """Insert the identity if absent, then return its current local status."""
+        """Return an existing user or provision an allowlisted identity."""
         normalized_email = request.email.strip().lower()
-        statement = (
-            insert(UserModel)
-            .values(identity_uid=request.identity_uid, email=normalized_email)
-            .on_conflict_do_nothing(index_elements=[UserModel.identity_uid])
-        )
-        await self.session.execute(statement)
-        await self.session.commit()
-
         result = await self.session.execute(
             select(UserModel).where(UserModel.identity_uid == request.identity_uid)
         )
-        user = result.scalar_one()
+        user = result.scalar_one_or_none()
+        if user is None:
+            allowlist_result = await self.session.execute(
+                select(RegistrationAllowlistModel.id).where(
+                    RegistrationAllowlistModel.normalized_email == normalized_email,
+                    RegistrationAllowlistModel.is_active.is_(True),
+                )
+            )
+            if allowlist_result.scalar_one_or_none() is None:
+                raise PermissionError("REGISTRATION_NOT_ALLOWED")
+            statement = (
+                insert(UserModel)
+                .values(identity_uid=request.identity_uid, email=normalized_email)
+                .on_conflict_do_nothing(index_elements=[UserModel.identity_uid])
+            )
+            await self.session.execute(statement)
+            await self.session.commit()
+            result = await self.session.execute(
+                select(UserModel).where(UserModel.identity_uid == request.identity_uid)
+            )
+            user = result.scalar_one()
         return IntrospectionResponse(
             identity_uid=user.identity_uid,
             user_id=user.id,
             status=user.status,
             provisioned=user.status == "ACTIVE",
         )
+
+    async def deactivate_self(self, user_id: int) -> None:
+        """Disable a user after preserving workspace membership invariants."""
+        from user_service.emergency_disable import emergency_disable
+
+        try:
+            await emergency_disable(self.session, user_id, {})
+        except ValueError as error:
+            await self.session.rollback()
+            if str(error) == "SUCCESSOR_REQUIRED":
+                raise PermissionError("WORKSPACE_ADMIN_TRANSFER_REQUIRED") from error
+            raise
 
 
 class WorkspaceModel(Base):

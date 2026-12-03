@@ -8,8 +8,9 @@ This service owns local `USR_` behavior. Identity Platform remains the authentic
 the service does not verify Google tokens. `pf-svc-gateway-proxy` verifies the JWT and calls the
 private introspection/JIT endpoint with trusted identity claims.
 
-The first slice only establishes the HTTP contract and adapter boundary. Persistence, authorization
-rules, and Cloud Run/IAM deployment are subsequent slices and must use the `pf-db` `0026` schema.
+The service includes the PostgreSQL persistence adapter, allowlist-gated JIT provisioning, workspace
+lifecycle, invitations, and identity-action orchestration. Deployment authorization, Cloud Run/IAM
+integration, and production rollout remain subsequent slices and must use the `pf-db` `USR_` schema.
 
 ## Local development
 
@@ -25,6 +26,7 @@ uv run pytest
 - `POST /internal/v1/identity/introspect`: private proxy-to-user contract. It is not intended for
   API Gateway publication; deployment must restrict invocation to the gateway proxy identity.
 - `POST /v1/workspaces`: create a workspace; the trusted caller becomes its first member/admin.
+- `POST /v1/me/deactivate`: confirmed self-deactivation with recent authentication; admin transfer is required when applicable.
 - `GET /v1/workspaces` and `GET /v1/workspaces/{id}`: list/read caller-visible workspaces.
 - `PATCH /v1/workspaces/{id}/archive`: archive an owned workspace; physical deletion is absent.
 - `POST /v1/workspaces/{id}/invitations`: create a seven-day normalized-email invitation.

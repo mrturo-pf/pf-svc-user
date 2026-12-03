@@ -16,6 +16,7 @@ from user_service.api_types import (
 from user_service.job import process_batch
 from user_service.persistence import (
     IdentityActionOutboxModel,
+    RegistrationAllowlistModel,
     SqlAlchemyInvitationRepository,
     SqlAlchemyUserRepository,
     SqlAlchemyWorkspaceRepository,
@@ -43,6 +44,12 @@ async def test_jit_provisioning_is_idempotent_and_never_reactivates() -> None:
         async with session_factory() as session:
             await session.execute(
                 delete(UserModel).where(UserModel.identity_uid == identity_uid)
+            )
+            await session.execute(delete(RegistrationAllowlistModel))
+            session.add(
+                RegistrationAllowlistModel(
+                    normalized_email="owner@example.com", is_active=True
+                )
             )
             await session.commit()
             request = IntrospectionRequest(
@@ -95,6 +102,12 @@ async def test_workspace_crud_enforces_membership_and_archival() -> None:
             await session.execute(delete(WorkspaceModel))
             await session.execute(delete(IdentityActionOutboxModel))
             await session.execute(delete(UserModel))
+            await session.execute(delete(RegistrationAllowlistModel))
+            session.add(
+                RegistrationAllowlistModel(
+                    normalized_email="owner@example.com", is_active=True
+                )
+            )
             await session.commit()
             user = await SqlAlchemyUserRepository(session).introspect(
                 IntrospectionRequest(
@@ -140,6 +153,17 @@ async def test_invitation_requires_matching_verified_email_and_is_single_use() -
             await session.execute(delete(WorkspaceModel))
             await session.execute(delete(IdentityActionOutboxModel))
             await session.execute(delete(UserModel))
+            await session.execute(delete(RegistrationAllowlistModel))
+            session.add_all(
+                [
+                    RegistrationAllowlistModel(
+                        normalized_email="owner@example.com", is_active=True
+                    ),
+                    RegistrationAllowlistModel(
+                        normalized_email="invitee@example.com", is_active=True
+                    ),
+                ]
+            )
             await session.commit()
             users = SqlAlchemyUserRepository(session)
             owner = await users.introspect(
@@ -232,6 +256,12 @@ async def test_outbox_worker_retries_failed_identity_actions() -> None:
             await session.execute(delete(WorkspaceModel))
             await session.execute(delete(IdentityActionOutboxModel))
             await session.execute(delete(UserModel))
+            await session.execute(delete(RegistrationAllowlistModel))
+            session.add(
+                RegistrationAllowlistModel(
+                    normalized_email="worker@example.com", is_active=True
+                )
+            )
             await session.commit()
             user = await SqlAlchemyUserRepository(session).introspect(
                 IntrospectionRequest(
