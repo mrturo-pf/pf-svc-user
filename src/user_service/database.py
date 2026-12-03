@@ -3,6 +3,7 @@
 import os
 from collections.abc import AsyncIterator
 
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from user_service.persistence import (
@@ -21,7 +22,15 @@ def session_factory() -> async_sessionmaker[AsyncSession]:
     if not database_url:
         message = f"Missing required environment variable: {_DATABASE_URL_ENV}"
         raise RuntimeError(message)
-    engine = create_async_engine(database_url, pool_pre_ping=True)
+    parsed_url = make_url(database_url)
+    sslmode = parsed_url.query.get("sslmode")
+    parsed_url = parsed_url.difference_update_query(["sslmode", "channel_binding"])
+    connect_args = {"ssl": sslmode != "disable"} if sslmode is not None else {}
+    engine = create_async_engine(
+        parsed_url,
+        connect_args=connect_args,
+        pool_pre_ping=True,
+    )
     return async_sessionmaker(engine, expire_on_commit=False)
 
 
