@@ -23,18 +23,18 @@ uv run pytest
 ## Endpoints
 
 - `GET /health`: public liveness only.
-- `POST /internal/v1/identity/introspect`: private proxy-to-user contract. It is not intended for
+- `POST /internal/identity/introspect`: private proxy-to-user contract. It is not intended for
   API Gateway publication; deployment must restrict invocation to the gateway proxy identity.
-- `POST /v1/workspaces`: create a workspace; the trusted caller becomes its first member/admin.
-- `POST /v1/me/deactivate`: confirmed self-deactivation with recent authentication; admin transfer is required when applicable.
-- `GET /v1/workspaces` and `GET /v1/workspaces/{id}`: list/read caller-visible workspaces.
-- `PATCH /v1/workspaces/{id}/archive`: archive an owned workspace; physical deletion is absent.
-- `POST /v1/workspaces/{id}/invitations`: create a seven-day normalized-email invitation.
-- `POST /v1/invitations/accept`: accept a single-use invitation with a verified matching email.
-- `GET /v1/workspaces/{id}/members`: list members for an administrator.
-- `POST /v1/workspaces/{id}/members/{user_id}/promote` and `/demote`: change admin status.
-- `DELETE /v1/workspaces/{id}/members/{user_id}`: remove a member.
-- `POST /v1/workspaces/{id}/members/leave`: leave or archive a sole-member workspace.
+- `POST /workspaces`: create a workspace; the trusted caller becomes its first member/admin.
+- `POST /me/deactivate`: confirmed self-deactivation with recent authentication; admin transfer is required when applicable.
+- `GET /workspaces` and `GET /workspaces/{id}`: list/read caller-visible workspaces.
+- `PATCH /workspaces/{id}/archive`: archive an owned workspace; physical deletion is absent.
+- `POST /workspaces/{id}/invitations`: create a seven-day normalized-email invitation.
+- `POST /invitations/accept`: accept a single-use invitation with a verified matching email.
+- `GET /workspaces/{id}/members`: list members for an administrator.
+- `POST /workspaces/{id}/members/{user_id}/promote` and `/demote`: change admin status.
+- `DELETE /workspaces/{id}/members/{user_id}`: remove a member.
+- `POST /workspaces/{id}/members/leave`: leave or archive a sole-member workspace.
 
 Invitation routes store only a SHA-256 token digest and return generic not-found responses for
 unknown, expired, mismatched, or already accepted invitations. Workspace routes currently consume

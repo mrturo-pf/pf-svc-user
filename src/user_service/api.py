@@ -111,7 +111,7 @@ async def introspect(
         raise HTTPException(status_code=403, detail=str(error)) from error
 
 
-@app.post("/v1/me/deactivate", status_code=204)
+@app.post("/me/deactivate", status_code=204)
 async def deactivate_self(
     request: SelfDeactivationRequest,
     user_repository: Annotated[
@@ -142,7 +142,7 @@ def _user_id_header(user_id: int | None) -> int:
     return user_id
 
 
-@app.post("/v1/workspaces", response_model=WorkspaceResponse, status_code=201)
+@app.post("/workspaces", response_model=WorkspaceResponse, status_code=201)
 async def create_workspace(
     request: WorkspaceCreateRequest,
     workspace_repository: Annotated[
@@ -155,7 +155,7 @@ async def create_workspace(
     return await workspace_repository.create(_user_id_header(user_id), request)
 
 
-@app.get("/v1/workspaces", response_model=list[WorkspaceResponse])
+@app.get("/workspaces", response_model=list[WorkspaceResponse])
 async def list_workspaces(
     workspace_repository: Annotated[
         WorkspaceRepository,
@@ -167,7 +167,7 @@ async def list_workspaces(
     return await workspace_repository.list_for_user(_user_id_header(user_id))
 
 
-@app.get("/v1/workspaces/{workspace_id}", response_model=WorkspaceResponse)
+@app.get("/workspaces/{workspace_id}", response_model=WorkspaceResponse)
 async def get_workspace(
     workspace_id: int,
     workspace_repository: Annotated[
@@ -183,7 +183,7 @@ async def get_workspace(
         raise HTTPException(status_code=404, detail=str(error)) from error
 
 
-@app.patch("/v1/workspaces/{workspace_id}/archive", response_model=WorkspaceResponse)
+@app.patch("/workspaces/{workspace_id}/archive", response_model=WorkspaceResponse)
 async def archive_workspace(
     workspace_id: int,
     workspace_repository: Annotated[
@@ -203,7 +203,7 @@ async def archive_workspace(
         raise HTTPException(status_code=403, detail=str(error)) from error
 
 
-@app.get("/v1/workspaces/{workspace_id}/members", response_model=list[MemberResponse])
+@app.get("/workspaces/{workspace_id}/members", response_model=list[MemberResponse])
 async def list_members(
     workspace_id: int,
     workspace_repository: Annotated[
@@ -224,7 +224,7 @@ async def list_members(
 
 
 @app.post(
-    "/v1/workspaces/{workspace_id}/members/{target_user_id}/promote", status_code=204
+    "/workspaces/{workspace_id}/members/{target_user_id}/promote", status_code=204
 )
 async def promote_member(
     workspace_id: int,
@@ -247,7 +247,7 @@ async def promote_member(
 
 
 @app.post(
-    "/v1/workspaces/{workspace_id}/members/{target_user_id}/demote", status_code=204
+    "/workspaces/{workspace_id}/members/{target_user_id}/demote", status_code=204
 )
 async def demote_member(
     workspace_id: int,
@@ -269,7 +269,7 @@ async def demote_member(
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
-@app.delete("/v1/workspaces/{workspace_id}/members/{target_user_id}", status_code=204)
+@app.delete("/workspaces/{workspace_id}/members/{target_user_id}", status_code=204)
 async def remove_member(
     workspace_id: int,
     target_user_id: int,
@@ -290,7 +290,7 @@ async def remove_member(
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
-@app.post("/v1/workspaces/{workspace_id}/members/leave", status_code=204)
+@app.post("/workspaces/{workspace_id}/members/leave", status_code=204)
 async def leave_workspace(
     workspace_id: int,
     workspace_repository: Annotated[
@@ -309,7 +309,7 @@ async def leave_workspace(
 
 
 @app.post(
-    "/v1/workspaces/{workspace_id}/invitations",
+    "/workspaces/{workspace_id}/invitations",
     response_model=InvitationCreateResponse,
     status_code=201,
 )
@@ -332,7 +332,7 @@ async def create_invitation(
 
 
 @app.post(
-    "/v1/invitations/accept",
+    "/invitations/accept",
     response_model=InvitationAcceptResponse,
     status_code=200,
 )

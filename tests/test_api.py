@@ -63,7 +63,7 @@ def test_self_deactivation_requires_recent_authentication() -> None:
     """Self-deactivation requires an explicit confirmation and recent auth time."""
     now = int(time.time())
     response = client.post(
-        "/v1/me/deactivate",
+        "/me/deactivate",
         headers={
             "X-PF-User-ID": "1",
             "X-PF-Auth-Time": str(now - 301),
@@ -78,7 +78,7 @@ def test_self_deactivation_requires_recent_authentication() -> None:
 def test_self_deactivation_disables_identity() -> None:
     """A confirmed recent self-deactivation disables the local identity."""
     response = client.post(
-        "/v1/me/deactivate",
+        "/me/deactivate",
         headers={
             "X-PF-User-ID": "1",
             "X-PF-Auth-Time": str(int(time.time())),
