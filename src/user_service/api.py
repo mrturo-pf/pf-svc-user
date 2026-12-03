@@ -1,6 +1,7 @@
 """HTTP adapters for the PF user service."""
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
@@ -14,6 +15,7 @@ from user_service.api_types import (
     IntrospectionRequest,
     MemberResponse,
     IntrospectionResponse,
+    SelfDeactivationRequest,
     WorkspaceCreateRequest,
     WorkspaceResponse,
 )
@@ -41,14 +43,19 @@ class UserRecord:
 class InMemoryUserRepository:
     """Small repository used only by explicit local contract-test overrides."""
 
-    def __init__(self) -> None:
-        """Initialize an empty test repository."""
+    def __init__(self, allowlisted_emails: set[str] | None = None) -> None:
+        """Initialize an empty test repository and explicit registration allowlist."""
         self._records: dict[str, UserRecord] = {}
+        self._allowlisted_emails = {
+            email.strip().lower() for email in (allowlisted_emails or set())
+        }
 
     async def introspect(self, request: IntrospectionRequest) -> IntrospectionResponse:
-        """Return or provision one local record without reactivating users."""
+        """Return an existing record or provision an allowlisted identity."""
         record = self._records.get(request.identity_uid)
         if record is None:
+            if request.email.strip().lower() not in self._allowlisted_emails:
+                raise PermissionError("REGISTRATION_NOT_ALLOWED")
             record = UserRecord(
                 user_id=len(self._records) + 1,
                 identity_uid=request.identity_uid,
@@ -60,6 +67,18 @@ class InMemoryUserRepository:
             status=record.status,
             provisioned=record.status == "ACTIVE",
         )
+
+    async def deactivate_self(self, user_id: int) -> None:
+        """Disable one local test identity without reactivation."""
+        for identity_uid, record in self._records.items():
+            if record.user_id == user_id:
+                self._records[identity_uid] = UserRecord(
+                    user_id=record.user_id,
+                    identity_uid=record.identity_uid,
+                    status="DISABLED",
+                )
+                return
+        raise LookupError("USER_NOT_FOUND")
 
 
 app = FastAPI(title="pf-svc-user", version="0.1.0")
@@ -86,7 +105,34 @@ async def introspect(
     """JIT-provision and return local status for verified identity claims."""
     if not request.email_verified:
         raise HTTPException(status_code=403, detail="EMAIL_NOT_VERIFIED")
-    return await user_repository.introspect(request)
+    try:
+        return await user_repository.introspect(request)
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+
+
+@app.post("/v1/me/deactivate", status_code=204)
+async def deactivate_self(
+    request: SelfDeactivationRequest,
+    user_repository: Annotated[
+        UserRepository,
+        Depends(repository_dependency),
+    ],
+    user_id: int | None = Header(default=None, alias="X-PF-User-ID"),
+    auth_time: int | None = Header(default=None, alias="X-PF-Auth-Time"),
+) -> None:
+    """Disable the caller after recent authentication and explicit confirmation."""
+    _ = request
+    current_user_id = _user_id_header(user_id)
+    now = int(datetime.now(UTC).timestamp())
+    if auth_time is None or auth_time < now - 300 or auth_time > now + 60:
+        raise HTTPException(status_code=401, detail="AUTH_TIME_TOO_OLD")
+    try:
+        await user_repository.deactivate_self(current_user_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except PermissionError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 def _user_id_header(user_id: int | None) -> int:
