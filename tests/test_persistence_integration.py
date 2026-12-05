@@ -1,5 +1,6 @@
 """PostgreSQL integration tests for the local user repository."""
 
+import asyncio
 import os
 from datetime import UTC, datetime
 
@@ -307,4 +308,72 @@ async def test_outbox_worker_retries_failed_identity_actions() -> None:
             assert fake.disabled == ["outbox-worker-user"]
             assert fake.revoked == ["outbox-worker-user"]
     finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_outbox_workers_claim_one_action_once() -> None:
+    """Concurrent workers claim one pending action without duplicate processing."""
+    database_url = os.environ["PF_SVC_USER_DATABASE_URL"]
+    engine = create_async_engine(database_url)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    identity_uid = "outbox-concurrency-user"
+    idempotency_key = "test-concurrency-disable"
+
+    try:
+        async with session_factory() as session:
+            await session.execute(
+                delete(IdentityActionOutboxModel).where(
+                    IdentityActionOutboxModel.idempotency_key == idempotency_key
+                )
+            )
+            await session.execute(
+                delete(UserModel).where(UserModel.identity_uid == identity_uid)
+            )
+            user = UserModel(
+                identity_uid=identity_uid,
+                email="outbox-concurrency@example.com",
+                status="ACTIVE",
+            )
+            session.add(user)
+            await session.flush()
+            session.add(
+                IdentityActionOutboxModel(
+                    user_id=user.id,
+                    action_type="DISABLE_IDENTITY",
+                    idempotency_key=idempotency_key,
+                    available_at=datetime.now(UTC),
+                )
+            )
+            await session.commit()
+
+        async def run_worker() -> tuple[int, FakeIdentityPlatformClient]:
+            async with session_factory() as session:
+                client = FakeIdentityPlatformClient()
+                processed = await process_batch(session, client, 10)
+                return processed, client
+
+        results = await asyncio.gather(run_worker(), run_worker())
+        assert sorted(result[0] for result in results) == [0, 1]
+        assert sum(len(result[1].disabled) for result in results) == 1
+
+        async with session_factory() as session:
+            action = await session.scalar(
+                select(IdentityActionOutboxModel).where(
+                    IdentityActionOutboxModel.idempotency_key == idempotency_key
+                )
+            )
+            assert action is not None
+            assert action.status == "COMPLETED"
+    finally:
+        async with session_factory() as session:
+            await session.execute(
+                delete(IdentityActionOutboxModel).where(
+                    IdentityActionOutboxModel.idempotency_key == idempotency_key
+                )
+            )
+            await session.execute(
+                delete(UserModel).where(UserModel.identity_uid == identity_uid)
+            )
+            await session.commit()
         await engine.dispose()
