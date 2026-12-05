@@ -16,21 +16,26 @@ from user_service.persistence import (
 _DATABASE_URL_ENV = "PF_SVC_USER_DATABASE_URL"
 
 
+def create_database_engine(database_url: str):
+    """Create an async engine with driver-compatible PostgreSQL options."""
+    parsed_url = make_url(database_url)
+    sslmode = parsed_url.query.get("sslmode")
+    parsed_url = parsed_url.difference_update_query(["sslmode", "channel_binding"])
+    connect_args = {"ssl": sslmode != "disable"} if sslmode is not None else {}
+    return create_async_engine(
+        parsed_url,
+        connect_args=connect_args,
+        pool_pre_ping=True,
+    )
+
+
 def session_factory() -> async_sessionmaker[AsyncSession]:
     """Create a session factory from the dedicated service URL."""
     database_url = os.getenv(_DATABASE_URL_ENV)
     if not database_url:
         message = f"Missing required environment variable: {_DATABASE_URL_ENV}"
         raise RuntimeError(message)
-    parsed_url = make_url(database_url)
-    sslmode = parsed_url.query.get("sslmode")
-    parsed_url = parsed_url.difference_update_query(["sslmode", "channel_binding"])
-    connect_args = {"ssl": sslmode != "disable"} if sslmode is not None else {}
-    engine = create_async_engine(
-        parsed_url,
-        connect_args=connect_args,
-        pool_pre_ping=True,
-    )
+    engine = create_database_engine(database_url)
     return async_sessionmaker(engine, expire_on_commit=False)
 
 
