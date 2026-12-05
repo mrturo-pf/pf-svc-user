@@ -6,8 +6,9 @@ import os
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from user_service.database import create_database_engine
 from user_service.identity_platform import IdentityPlatformClient
 from user_service.persistence import IdentityActionOutboxModel, UserModel
 
@@ -72,7 +73,7 @@ async def run() -> None:
     database_url = os.environ["PF_SVC_USER_DATABASE_URL"]
     project_id = os.environ["GOOGLE_CLOUD_PROJECT"]
     batch_size = int(os.getenv("PF_SVC_USER_OUTBOX_BATCH_SIZE", "50"))
-    engine = create_async_engine(database_url, pool_pre_ping=True)
+    engine = create_database_engine(database_url)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with factory() as session:
