@@ -377,3 +377,68 @@ async def test_concurrent_outbox_workers_claim_one_action_once() -> None:
             )
             await session.commit()
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_self_deactivation_disables_user_and_enqueues_actions() -> None:
+    """Self-deactivation preserves ownership while creating durable outbox actions."""
+    database_url = os.environ["PF_SVC_USER_DATABASE_URL"]
+    engine = create_async_engine(database_url)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    identity_uid = "self-deactivation-user"
+    idempotency_keys = (
+        "disable:self-deactivation-user",
+        "revoke-refresh:self-deactivation-user",
+    )
+
+    try:
+        async with session_factory() as session:
+            await session.execute(
+                delete(IdentityActionOutboxModel).where(
+                    IdentityActionOutboxModel.idempotency_key.in_(idempotency_keys)
+                )
+            )
+            await session.execute(
+                delete(UserModel).where(UserModel.identity_uid == identity_uid)
+            )
+            user = UserModel(
+                identity_uid=identity_uid,
+                email="self-deactivation@example.com",
+                status="ACTIVE",
+            )
+            session.add(user)
+            await session.commit()
+            user_id = user.id
+
+            await SqlAlchemyUserRepository(session).deactivate_self(user_id)
+
+            refreshed = await session.scalar(
+                select(UserModel).where(UserModel.id == user_id)
+            )
+            actions = list(
+                await session.scalars(
+                    select(IdentityActionOutboxModel).where(
+                        IdentityActionOutboxModel.user_id == user_id
+                    )
+                )
+            )
+            assert refreshed is not None
+            assert refreshed.status == "DISABLED"
+            assert {action.action_type for action in actions} == {
+                "DISABLE_IDENTITY",
+                "REVOKE_REFRESH_TOKENS",
+            }
+    finally:
+        async with session_factory() as session:
+            user = await session.scalar(
+                select(UserModel).where(UserModel.identity_uid == identity_uid)
+            )
+            if user is not None:
+                await session.execute(
+                    delete(IdentityActionOutboxModel).where(
+                        IdentityActionOutboxModel.user_id == user.id
+                    )
+                )
+                await session.delete(user)
+                await session.commit()
+        await engine.dispose()
