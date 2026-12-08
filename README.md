@@ -10,7 +10,14 @@ private introspection/JIT endpoint with trusted identity claims.
 
 The service includes the PostgreSQL persistence adapter, allowlist-gated JIT provisioning, workspace
 lifecycle, invitations, and identity-action orchestration. Deployment authorization, Cloud Run/IAM
-integration, and production rollout remain subsequent slices and must use the `pf-db` `USR_` schema.
+integration, and production rollout use the `pf-db` `USR_` schema and the documented runtime
+contracts in [`docs-api.md`](docs-api.md) and [`docs-deployment.md`](docs-deployment.md).
+
+## API and operational contract
+
+See [`docs-api.md`](docs-api.md) for the endpoint reference, stable error matrix, correlation
+contract, and health/probe separation. `GET /health` is liveness only; it is not a database
+readiness check.
 
 ## Local development
 
