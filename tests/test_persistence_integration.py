@@ -380,6 +380,133 @@ async def test_concurrent_outbox_workers_claim_one_action_once() -> None:
 
 
 @pytest.mark.asyncio
+async def test_concurrent_membership_changes_preserve_workspace_invariants() -> None:
+    """Concurrent admin/member changes preserve one member and one administrator."""
+    database_url = os.environ["PF_SVC_USER_DATABASE_URL"]
+    engine = create_async_engine(database_url)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    identity_uids = (
+        "workspace-race-admin-a",
+        "workspace-race-admin-b",
+        "workspace-race-member",
+    )
+    workspace_name = "Concurrent workspace invariant test"
+
+    try:
+        async with session_factory() as session:
+            await session.execute(
+                delete(WorkspaceInvitationModel).where(
+                    WorkspaceInvitationModel.workspace_id.in_(
+                        select(WorkspaceModel.id).where(
+                            WorkspaceModel.name == workspace_name
+                        )
+                    )
+                )
+            )
+            await session.execute(
+                delete(WorkspaceMemberModel).where(
+                    WorkspaceMemberModel.workspace_id.in_(
+                        select(WorkspaceModel.id).where(
+                            WorkspaceModel.name == workspace_name
+                        )
+                    )
+                )
+            )
+            await session.execute(
+                delete(WorkspaceModel).where(WorkspaceModel.name == workspace_name)
+            )
+            await session.execute(
+                delete(UserModel).where(UserModel.identity_uid.in_(identity_uids))
+            )
+            users = [
+                UserModel(identity_uid=uid, email=f"{uid}@example.com", status="ACTIVE")
+                for uid in identity_uids
+            ]
+            session.add_all(users)
+            await session.flush()
+            workspace = WorkspaceModel(
+                name=workspace_name, status="ACTIVE", created_by=users[0].id
+            )
+            session.add(workspace)
+            await session.flush()
+            session.add_all(
+                [
+                    WorkspaceMemberModel(
+                        workspace_id=workspace.id,
+                        user_id=users[0].id,
+                        is_administrator=True,
+                    ),
+                    WorkspaceMemberModel(
+                        workspace_id=workspace.id,
+                        user_id=users[1].id,
+                        is_administrator=True,
+                    ),
+                    WorkspaceMemberModel(
+                        workspace_id=workspace.id,
+                        user_id=users[2].id,
+                        is_administrator=False,
+                    ),
+                ]
+            )
+            await session.commit()
+            workspace_id = workspace.id
+            user_a, user_b, user_member = (user.id for user in users)
+
+        async def demote_admin():
+            async with session_factory() as session:
+                return await SqlAlchemyWorkspaceRepository(session).demote(
+                    user_a, workspace_id, user_b
+                )
+
+        async def remove_member():
+            async with session_factory() as session:
+                return await SqlAlchemyWorkspaceRepository(session).remove(
+                    user_b, workspace_id, user_member
+                )
+
+        results = await asyncio.gather(
+            demote_admin(), remove_member(), return_exceptions=True
+        )
+        assert all(
+            result is None or isinstance(result, PermissionError) for result in results
+        )
+
+        async with session_factory() as session:
+            members = list(
+                await session.scalars(
+                    select(WorkspaceMemberModel).where(
+                        WorkspaceMemberModel.workspace_id == workspace_id,
+                        WorkspaceMemberModel.left_at.is_(None),
+                    )
+                )
+            )
+            assert members
+            assert any(member.is_administrator for member in members)
+    finally:
+        async with session_factory() as session:
+            workspace = await session.scalar(
+                select(WorkspaceModel).where(WorkspaceModel.name == workspace_name)
+            )
+            if workspace is not None:
+                await session.execute(
+                    delete(WorkspaceMemberModel).where(
+                        WorkspaceMemberModel.workspace_id == workspace.id
+                    )
+                )
+                await session.execute(
+                    delete(WorkspaceInvitationModel).where(
+                        WorkspaceInvitationModel.workspace_id == workspace.id
+                    )
+                )
+                await session.delete(workspace)
+            await session.execute(
+                delete(UserModel).where(UserModel.identity_uid.in_(identity_uids))
+            )
+            await session.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_self_deactivation_disables_user_and_enqueues_actions() -> None:
     """Self-deactivation preserves ownership while creating durable outbox actions."""
     database_url = os.environ["PF_SVC_USER_DATABASE_URL"]
