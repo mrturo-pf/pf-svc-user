@@ -8,9 +8,7 @@ from user_service.api import InMemoryUserRepository, app
 from user_service.database import repository_dependency
 
 
-test_repository = InMemoryUserRepository(
-    allowlisted_emails={"owner@example.com"}
-)
+test_repository = InMemoryUserRepository(allowlisted_emails={"owner@example.com"})
 app.dependency_overrides[repository_dependency] = lambda: test_repository
 client = TestClient(app)
 
@@ -57,6 +55,30 @@ def test_introspection_rejects_unknown_identity() -> None:
 
     assert response.status_code == 403
     assert response.json()["detail"] == "REGISTRATION_NOT_ALLOWED"
+
+
+def test_self_deactivation_requires_confirmation() -> None:
+    """Self-deactivation rejects a missing confirmation field."""
+    response = client.post(
+        "/me/deactivate",
+        headers={
+            "X-PF-User-ID": "1",
+            "X-PF-Auth-Time": str(int(time.time())),
+        },
+        json={},
+    )
+
+    assert response.status_code == 422
+
+
+def test_reactivation_endpoint_is_not_exposed() -> None:
+    """Initial release intentionally exposes no reactivation endpoint."""
+    response = client.post(
+        "/me/reactivate",
+        headers={"X-PF-User-ID": "1"},
+    )
+
+    assert response.status_code == 404
 
 
 def test_self_deactivation_requires_recent_authentication() -> None:

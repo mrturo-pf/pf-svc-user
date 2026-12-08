@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from user_service.emergency_disable import emergency_disable
 from user_service.api_types import (
     InvitationAcceptRequest,
     InvitationCreateRequest,
@@ -375,6 +376,290 @@ async def test_concurrent_outbox_workers_claim_one_action_once() -> None:
             await session.execute(
                 delete(UserModel).where(UserModel.identity_uid == identity_uid)
             )
+            await session.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_emergency_disable_transfers_admin_across_workspaces() -> None:
+    """Emergency disable transfers ownership in every affected workspace."""
+    database_url = os.environ["PF_SVC_USER_DATABASE_URL"]
+    engine = create_async_engine(database_url)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    identity_uids = (
+        "emergency-target-user",
+        "emergency-successor-user",
+        "emergency-other-user",
+    )
+    workspace_names = ("Emergency workspace A", "Emergency workspace B")
+
+    try:
+        async with session_factory() as session:
+            await session.execute(
+                delete(WorkspaceMemberModel).where(
+                    WorkspaceMemberModel.workspace_id.in_(
+                        select(WorkspaceModel.id).where(
+                            WorkspaceModel.name.in_(workspace_names)
+                        )
+                    )
+                )
+            )
+            await session.execute(
+                delete(WorkspaceModel).where(WorkspaceModel.name.in_(workspace_names))
+            )
+            await session.execute(
+                delete(UserModel).where(UserModel.identity_uid.in_(identity_uids))
+            )
+            users = [
+                UserModel(identity_uid=uid, email=f"{uid}@example.com", status="ACTIVE")
+                for uid in identity_uids
+            ]
+            session.add_all(users)
+            await session.flush()
+            workspaces = [
+                WorkspaceModel(name=name, status="ACTIVE", created_by=users[0].id)
+                for name in workspace_names
+            ]
+            session.add_all(workspaces)
+            await session.flush()
+            session.add_all(
+                [
+                    WorkspaceMemberModel(
+                        workspace_id=workspace.id,
+                        user_id=users[0].id,
+                        is_administrator=True,
+                    )
+                    for workspace in workspaces
+                ]
+                + [
+                    WorkspaceMemberModel(
+                        workspace_id=workspace.id,
+                        user_id=user.id,
+                        is_administrator=False,
+                    )
+                    for workspace in workspaces
+                    for user in users[1:]
+                ]
+            )
+            await session.commit()
+            target_id, successor_id, _ = (user.id for user in users)
+            workspace_ids = [workspace.id for workspace in workspaces]
+
+            changed = await emergency_disable(
+                session,
+                target_id,
+                {workspace_id: successor_id for workspace_id in workspace_ids},
+            )
+
+            target = await session.scalar(
+                select(UserModel).where(UserModel.id == target_id)
+            )
+            successor_memberships = list(
+                await session.scalars(
+                    select(WorkspaceMemberModel).where(
+                        WorkspaceMemberModel.user_id == successor_id,
+                        WorkspaceMemberModel.workspace_id.in_(workspace_ids),
+                        WorkspaceMemberModel.left_at.is_(None),
+                    )
+                )
+            )
+            actions = list(
+                await session.scalars(
+                    select(IdentityActionOutboxModel).where(
+                        IdentityActionOutboxModel.user_id == target_id
+                    )
+                )
+            )
+            assert sorted(changed) == sorted(workspace_ids)
+            assert target is not None and target.status == "DISABLED"
+            assert len(successor_memberships) == 2
+            assert all(member.is_administrator for member in successor_memberships)
+            assert {action.action_type for action in actions} == {
+                "DISABLE_IDENTITY",
+                "REVOKE_REFRESH_TOKENS",
+            }
+    finally:
+        async with session_factory() as session:
+            workspaces = list(
+                await session.scalars(
+                    select(WorkspaceModel).where(
+                        WorkspaceModel.name.in_(workspace_names)
+                    )
+                )
+            )
+            workspace_ids = [workspace.id for workspace in workspaces]
+            if workspace_ids:
+                await session.execute(
+                    delete(WorkspaceMemberModel).where(
+                        WorkspaceMemberModel.workspace_id.in_(workspace_ids)
+                    )
+                )
+                await session.execute(
+                    delete(WorkspaceModel).where(WorkspaceModel.id.in_(workspace_ids))
+                )
+            users = list(
+                await session.scalars(
+                    select(UserModel).where(UserModel.identity_uid.in_(identity_uids))
+                )
+            )
+            for user in users:
+                await session.execute(
+                    delete(IdentityActionOutboxModel).where(
+                        IdentityActionOutboxModel.user_id == user.id
+                    )
+                )
+                await session.delete(user)
+            await session.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_self_deactivation_preserves_membership_and_rejects_sole_admin() -> None:
+    """Self-deactivation leaves ownership intact and rejects sole admins."""
+    database_url = os.environ["PF_SVC_USER_DATABASE_URL"]
+    engine = create_async_engine(database_url)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    identity_uids = (
+        "self-member-user",
+        "self-member-admin",
+        "self-admin-user",
+        "self-admin-other",
+    )
+    workspace_names = (
+        "Self-deactivation member workspace",
+        "Self-deactivation admin workspace A",
+        "Self-deactivation admin workspace B",
+    )
+
+    try:
+        async with session_factory() as session:
+            await session.execute(
+                delete(WorkspaceMemberModel).where(
+                    WorkspaceMemberModel.workspace_id.in_(
+                        select(WorkspaceModel.id).where(
+                            WorkspaceModel.name.in_(workspace_names)
+                        )
+                    )
+                )
+            )
+            await session.execute(
+                delete(WorkspaceModel).where(WorkspaceModel.name.in_(workspace_names))
+            )
+            await session.execute(
+                delete(UserModel).where(UserModel.identity_uid.in_(identity_uids))
+            )
+            users = [
+                UserModel(identity_uid=uid, email=f"{uid}@example.com", status="ACTIVE")
+                for uid in identity_uids
+            ]
+            session.add_all(users)
+            await session.flush()
+            workspaces = [
+                WorkspaceModel(name=name, status="ACTIVE", created_by=users[1].id)
+                for name in workspace_names
+            ]
+            session.add_all(workspaces)
+            await session.flush()
+            member_workspace, admin_workspace_a, admin_workspace_b = workspaces
+            session.add_all(
+                [
+                    WorkspaceMemberModel(
+                        workspace_id=member_workspace.id,
+                        user_id=users[0].id,
+                        is_administrator=False,
+                    ),
+                    WorkspaceMemberModel(
+                        workspace_id=member_workspace.id,
+                        user_id=users[1].id,
+                        is_administrator=True,
+                    ),
+                ]
+                + [
+                    WorkspaceMemberModel(
+                        workspace_id=workspace.id,
+                        user_id=users[2].id,
+                        is_administrator=True,
+                    )
+                    for workspace in (admin_workspace_a, admin_workspace_b)
+                ]
+            )
+            session.add_all(
+                [
+                    WorkspaceMemberModel(
+                        workspace_id=workspace.id,
+                        user_id=users[3].id,
+                        is_administrator=False,
+                    )
+                    for workspace in (admin_workspace_a, admin_workspace_b)
+                ]
+            )
+            await session.commit()
+            member_user_id, _, admin_user_id, _ = (user.id for user in users)
+            admin_workspace_ids = [admin_workspace_a.id, admin_workspace_b.id]
+
+            await SqlAlchemyUserRepository(session).deactivate_self(member_user_id)
+            member_user = await session.scalar(
+                select(UserModel).where(UserModel.id == member_user_id)
+            )
+            remaining_member = await session.scalar(
+                select(WorkspaceMemberModel).where(
+                    WorkspaceMemberModel.workspace_id == member_workspace.id,
+                    WorkspaceMemberModel.user_id == users[1].id,
+                    WorkspaceMemberModel.left_at.is_(None),
+                )
+            )
+            assert member_user is not None and member_user.status == "DISABLED"
+            assert remaining_member is not None and remaining_member.is_administrator
+
+            with pytest.raises(
+                PermissionError, match="WORKSPACE_ADMIN_TRANSFER_REQUIRED"
+            ):
+                await SqlAlchemyUserRepository(session).deactivate_self(admin_user_id)
+            admin_user = await session.scalar(
+                select(UserModel).where(UserModel.id == admin_user_id)
+            )
+            active_admin_memberships = list(
+                await session.scalars(
+                    select(WorkspaceMemberModel).where(
+                        WorkspaceMemberModel.user_id == admin_user_id,
+                        WorkspaceMemberModel.workspace_id.in_(admin_workspace_ids),
+                        WorkspaceMemberModel.left_at.is_(None),
+                    )
+                )
+            )
+            assert admin_user is not None and admin_user.status == "ACTIVE"
+            assert len(active_admin_memberships) == 2
+    finally:
+        async with session_factory() as session:
+            workspaces = list(
+                await session.scalars(
+                    select(WorkspaceModel).where(
+                        WorkspaceModel.name.in_(workspace_names)
+                    )
+                )
+            )
+            workspace_ids = [workspace.id for workspace in workspaces]
+            if workspace_ids:
+                await session.execute(
+                    delete(WorkspaceMemberModel).where(
+                        WorkspaceMemberModel.workspace_id.in_(workspace_ids)
+                    )
+                )
+                await session.execute(
+                    delete(WorkspaceModel).where(WorkspaceModel.id.in_(workspace_ids))
+                )
+            users = list(
+                await session.scalars(
+                    select(UserModel).where(UserModel.identity_uid.in_(identity_uids))
+                )
+            )
+            for user in users:
+                await session.execute(
+                    delete(IdentityActionOutboxModel).where(
+                        IdentityActionOutboxModel.user_id == user.id
+                    )
+                )
+                await session.delete(user)
             await session.commit()
         await engine.dispose()
 
