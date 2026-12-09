@@ -514,6 +514,150 @@ async def test_emergency_disable_transfers_admin_across_workspaces() -> None:
 
 
 @pytest.mark.asyncio
+async def test_emergency_disable_validates_successors_and_archives_sole_member() -> (
+    None
+):
+    """Emergency disable validates successors and archives a sole-member workspace."""
+    database_url = os.environ["PF_SVC_USER_DATABASE_URL"]
+    engine = create_async_engine(database_url)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    identity_uids = (
+        "emergency-validation-target",
+        "emergency-validation-successor",
+        "emergency-validation-inactive",
+        "emergency-validation-outsider",
+    )
+    workspace_names = (
+        "Emergency validation shared workspace",
+        "Emergency validation sole workspace",
+    )
+
+    try:
+        async with session_factory() as session:
+            workspace_query = select(WorkspaceModel.id).where(
+                WorkspaceModel.name.in_(workspace_names)
+            )
+            await session.execute(
+                delete(WorkspaceMemberModel).where(
+                    WorkspaceMemberModel.workspace_id.in_(workspace_query)
+                )
+            )
+            await session.execute(
+                delete(WorkspaceModel).where(WorkspaceModel.name.in_(workspace_names))
+            )
+            await session.execute(
+                delete(UserModel).where(UserModel.identity_uid.in_(identity_uids))
+            )
+            users = [
+                UserModel(identity_uid=uid, email=f"{uid}@example.com", status="ACTIVE")
+                for uid in identity_uids
+            ]
+            users[2].status = "DISABLED"
+            session.add_all(users)
+            await session.flush()
+            shared, sole = [
+                WorkspaceModel(name=name, status="ACTIVE", created_by=users[0].id)
+                for name in workspace_names
+            ]
+            session.add_all([shared, sole])
+            await session.flush()
+            session.add_all(
+                [
+                    WorkspaceMemberModel(
+                        workspace_id=shared.id,
+                        user_id=users[0].id,
+                        is_administrator=True,
+                    ),
+                    WorkspaceMemberModel(
+                        workspace_id=shared.id,
+                        user_id=users[1].id,
+                        is_administrator=False,
+                    ),
+                    WorkspaceMemberModel(
+                        workspace_id=shared.id,
+                        user_id=users[2].id,
+                        is_administrator=False,
+                    ),
+                    WorkspaceMemberModel(
+                        workspace_id=sole.id, user_id=users[0].id, is_administrator=True
+                    ),
+                ]
+            )
+            await session.commit()
+            target_id, successor_id, inactive_id, outsider_id = (
+                user.id for user in users
+            )
+            shared_id, sole_id = shared.id, sole.id
+
+            for successor_map, error_code in (
+                ({}, "SUCCESSOR_REQUIRED"),
+                ({shared_id: inactive_id}, "SUCCESSOR_NOT_ACTIVE"),
+                ({shared_id: outsider_id}, "SUCCESSOR_NOT_MEMBER"),
+            ):
+                with pytest.raises(ValueError, match=error_code):
+                    await emergency_disable(session, target_id, successor_map)
+                await session.rollback()
+
+            changed = await emergency_disable(
+                session, target_id, {shared_id: successor_id}
+            )
+            shared_row = await session.scalar(
+                select(WorkspaceModel).where(WorkspaceModel.id == shared_id)
+            )
+            sole_row = await session.scalar(
+                select(WorkspaceModel).where(WorkspaceModel.id == sole_id)
+            )
+            target = await session.scalar(
+                select(UserModel).where(UserModel.id == target_id)
+            )
+            successor = await session.scalar(
+                select(WorkspaceMemberModel).where(
+                    WorkspaceMemberModel.workspace_id == shared_id,
+                    WorkspaceMemberModel.user_id == successor_id,
+                    WorkspaceMemberModel.left_at.is_(None),
+                )
+            )
+            assert sorted(changed) == sorted([shared_id, sole_id])
+            assert shared_row is not None and shared_row.status == "ACTIVE"
+            assert sole_row is not None and sole_row.status == "ARCHIVED"
+            assert target is not None and target.status == "DISABLED"
+            assert successor is not None and successor.is_administrator
+    finally:
+        async with session_factory() as session:
+            workspaces = list(
+                await session.scalars(
+                    select(WorkspaceModel).where(
+                        WorkspaceModel.name.in_(workspace_names)
+                    )
+                )
+            )
+            workspace_ids = [workspace.id for workspace in workspaces]
+            if workspace_ids:
+                await session.execute(
+                    delete(WorkspaceMemberModel).where(
+                        WorkspaceMemberModel.workspace_id.in_(workspace_ids)
+                    )
+                )
+                await session.execute(
+                    delete(WorkspaceModel).where(WorkspaceModel.id.in_(workspace_ids))
+                )
+            users = list(
+                await session.scalars(
+                    select(UserModel).where(UserModel.identity_uid.in_(identity_uids))
+                )
+            )
+            for user in users:
+                await session.execute(
+                    delete(IdentityActionOutboxModel).where(
+                        IdentityActionOutboxModel.user_id == user.id
+                    )
+                )
+                await session.delete(user)
+            await session.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_self_deactivation_preserves_membership_and_rejects_sole_admin() -> None:
     """Self-deactivation leaves ownership intact and rejects sole admins."""
     database_url = os.environ["PF_SVC_USER_DATABASE_URL"]
