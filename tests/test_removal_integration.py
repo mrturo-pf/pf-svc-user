@@ -13,6 +13,11 @@ from user_service.persistence import (
     WorkspaceModel,
 )
 
+pytestmark = pytest.mark.skipif(
+    not os.getenv("PF_SVC_USER_DATABASE_URL"),
+    reason="PF_SVC_USER_DATABASE_URL is required for PostgreSQL integration tests",
+)
+
 
 @pytest.mark.asyncio
 async def test_remove_rejects_last_member_and_last_administrator() -> None:
