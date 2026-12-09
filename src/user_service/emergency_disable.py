@@ -25,8 +25,22 @@ async def emergency_disable(
     is the only administrator and other members remain. Workspaces are locked in
     ascending ID order to avoid deadlocks between concurrent operations.
     """
-    target = await session.scalar(
-        select(UserModel).where(UserModel.id == target_user_id).with_for_update()
+    participant_ids = sorted({target_user_id, *successor_by_workspace.values()})
+    participants = list(
+        await session.scalars(
+            select(UserModel)
+            .where(UserModel.id.in_(participant_ids))
+            .order_by(UserModel.id)
+            .with_for_update()
+        )
+    )
+    target = next(
+        (
+            participant
+            for participant in participants
+            if participant.id == target_user_id
+        ),
+        None,
     )
     if target is None:
         raise LookupError("USER_NOT_FOUND")
