@@ -2,15 +2,46 @@
 
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
 from user_service.api import InMemoryUserRepository, app
-from user_service.database import repository_dependency
-
+from user_service.database import (
+    repository_dependency,
+    workspace_repository_dependency,
+)
 
 test_repository = InMemoryUserRepository(allowlisted_emails={"owner@example.com"})
 app.dependency_overrides[repository_dependency] = lambda: test_repository
 client = TestClient(app)
+
+
+@pytest.mark.parametrize(
+    "error_code",
+    ["WORKSPACE_LAST_MEMBER", "WORKSPACE_ADMIN_TRANSFER_REQUIRED"],
+)
+def test_remove_member_maps_invariant_errors_to_conflict(error_code: str) -> None:
+    """Removal invariant errors are stable HTTP conflicts."""
+
+    class FailingWorkspaceRepository:
+        async def remove(
+            self, user_id: int, workspace_id: int, target_user_id: int
+        ) -> None:
+            raise PermissionError(error_code)
+
+    app.dependency_overrides[workspace_repository_dependency] = lambda: (
+        FailingWorkspaceRepository()
+    )
+    try:
+        response = client.delete(
+            "/workspaces/1/members/1",
+            headers={"X-PF-User-ID": "1"},
+        )
+    finally:
+        app.dependency_overrides.pop(workspace_repository_dependency, None)
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": error_code}
 
 
 def test_health_is_public() -> None:
