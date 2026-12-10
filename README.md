@@ -11,11 +11,11 @@ private introspection/JIT endpoint with trusted identity claims.
 The service includes the PostgreSQL persistence adapter, allowlist-gated JIT provisioning, workspace
 lifecycle, invitations, and identity-action orchestration. Deployment authorization, Cloud Run/IAM
 integration, and production rollout use the `pf-db` `USR_` schema and the documented runtime
-contracts in [`docs-api.md`](docs-api.md) and [`docs-deployment.md`](docs-deployment.md).
+contracts in [`docs/api.md`](docs/api.md) and [`docs-deployment.md`](docs-deployment.md).
 
 ## API and operational contract
 
-See [`docs-api.md`](docs-api.md) for the endpoint reference, stable error matrix, correlation
+See [`docs/api.md`](docs/api.md) for the endpoint reference, stable error matrix, correlation
 contract, and health/probe separation. `GET /health` is liveness only; it is not a database
 readiness check.
 
@@ -30,7 +30,7 @@ uv run pytest
 ## Endpoints
 
 - `GET /health`: public liveness only.
-- `POST /internal/identity/introspect`: private proxy-to-user contract. It is not intended for
+- `POST /internal/v1/identity/introspect`: private proxy-to-user contract. It is not intended for
   API Gateway publication; deployment must restrict invocation to the gateway proxy identity.
 - `POST /workspaces`: create a workspace; the trusted caller becomes its first member/admin.
 - `POST /me/deactivate`: confirmed self-deactivation with recent authentication; admin transfer is required when applicable.
