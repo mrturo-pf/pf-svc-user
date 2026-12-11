@@ -26,10 +26,9 @@ production never falls back to memory.
 ## Quick start
 
 ```bash
-uv sync --extra dev
-uv run uvicorn user_service.api:app --reload
-uv run ruff check .
-uv run pytest
+make install
+make run
+make check
 ```
 
 PostgreSQL integration tests run only when `PF_SVC_USER_DATABASE_URL` is set; see

@@ -22,6 +22,7 @@ It does not own monetary data, reference data, or payroll behavior.
 | `src/user_service/identity_platform.py` | Identity Platform client used by the outbox |
 | `src/user_service/job.py` | Outbox worker entrypoint (`python -m user_service.job`) |
 | `src/user_service/emergency_disable.py` | Internal emergency disablement operation |
+| `Makefile` | Shared targets from `pf-svc-common` (`make help`) |
 
 ## Invariants
 
@@ -57,8 +58,8 @@ It does not own monetary data, reference data, or payroll behavior.
 ## Development
 
 ```bash
-uv sync --extra dev
-uv run uvicorn user_service.api:app --reload
+make install   # venv, dependencies, git hooks
+make run       # uvicorn on port 8002 with auto-reload
 ```
 
 ## Validation
@@ -67,13 +68,15 @@ Add tests for every authorization and membership invariant before implementation
 Run before considering a change complete:
 
 ```bash
-uv run ruff check .
-uv run pytest
-PF_SVC_USER_DATABASE_URL=postgresql+asyncpg://... uv run pytest   # integration
+make check                                                       # all CI quality gates
+make lint && make dead-code && make typecheck && make test-cov   # individually
+PF_SVC_USER_DATABASE_URL=postgresql+asyncpg://... make test      # integration
 ```
 
 The database-backed run is required for persistence, concurrency, and workspace
-invariant changes. See [`docs/test-matrix.md`](docs/test-matrix.md).
+invariant changes. Without `PF_SVC_USER_DATABASE_URL`, `tests/conftest.py` starts a disposable
+PostgreSQL container and replays the `pf-db` `USR_` migration (`PF_DB_PATH`, default
+`../pf-db`); CI enforces 100% coverage through `make test-cov`. See [`docs/test-matrix.md`](docs/test-matrix.md).
 
 ## Workflow
 

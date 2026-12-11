@@ -1,0 +1,65 @@
+# ============================================================
+# pf-svc-user — Cloud Run deploy pipeline
+# ============================================================
+#
+# ONE-TIME GCP SETUP (run once per project, not part of CI):
+#
+#   # 1. Artifact Registry repository (keep vulnerability scanning disabled;
+#   #    Trivy already covers it and avoids ~$5/month in scan fees)
+#   gcloud artifacts repositories create pf-svc-user \
+#     --repository-format=docker \
+#     --location=us-central1 \
+#     --description="pf-svc-user container images"
+#
+#   # 2. Service-specific database secret (runtime role with USR_ grants only;
+#   #    never an owner or shared credential)
+#   echo -n "<postgresql+asyncpg connection string>" | \
+#     gcloud secrets create PF_SVC_USER_DATABASE_URL --data-file=-
+#
+#   # 3. Runtime service account (pf-svc-user) and keyless deployer service
+#   #    account (pf-svc-user-deployer) bound to the GitHub OIDC workload
+#   #    identity provider. The runtime account gets secretAccessor on
+#   #    PF_SVC_USER_DATABASE_URL only.
+#
+# This service has no API-key secret: business routes trust only the
+# X-PF-User-ID context produced by pf-svc-gateway-proxy.
+#
+# Required GitHub Secrets: GCP_PROJECT_ID, MAIL_SERVER, MAIL_PORT, MAIL_USERNAME,
+# MAIL_PASSWORD, MAIL_FROM, MAIL_TO (and GCP_CLOUD_SQL_INSTANCE if used).
+#
+# Deployment runs automatically after a pull request is merged into protected `main`.
+# The identity-outbox Cloud Run Job is deployed separately; see docs/deployment.md.
+# ============================================================
+
+name: CI / Deploy to Cloud Run
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  security-events: write  # required for SARIF upload to GitHub Security
+
+jobs:
+  deploy:
+    name: Validation
+    uses: mrturo-pf/pf-svc-common/.github/workflows/deploy-reusable.yml@a8ed97e0b5fdf0d98d9b87a44b9040aae20d295d
+    with:
+      repo_name: pf-svc-user
+      service_name: pf-svc-user
+      artifact_registry_repo: pf-svc-user
+      runtime_service_account: pf-svc-user@coreassistant-474022.iam.gserviceaccount.com
+      database_secret_name: PF_SVC_USER_DATABASE_URL
+      api_key_secret_name: ''
+      workload_identity_provider: projects/646185261155/locations/global/workloadIdentityPools/github-actions/providers/github-actions-oidc
+      deployer_service_account: pf-svc-user-deployer@coreassistant-474022.iam.gserviceaccount.com
+      # Smoke-test the private Cloud Run service directly with an identity token;
+      # the public gateway requires a user JWT the deployer cannot mint.
+      smoke_url: ''
+      smoke_requires_auth: true
+    secrets: inherit

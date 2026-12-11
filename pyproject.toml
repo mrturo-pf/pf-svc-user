@@ -22,9 +22,13 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "httpx>=0.28",
+  "mypy>=1.18",
   "pytest>=8.4",
   "pytest-asyncio>=1.1",
+  "pytest-cov>=6.2",
   "ruff==0.15.22",
+  "testcontainers[postgres]>=4.12",
+  "vulture>=2.13",
 ]
 
 [tool.pytest.ini_options]
@@ -40,6 +44,17 @@ extend-select = ["D", "E", "W", "UP"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "pep257"
+
+[tool.mypy]
+python_version = "3.12"
+
+[tool.vulture]
+paths = ["src"]
+min_confidence = 80
+sort_by_size = true
+
+[tool.coverage.report]
+exclude_also = ["if __name__ == .__main__.:"]
 
 [tool.setuptools]
 package-dir = {"" = "src"}
