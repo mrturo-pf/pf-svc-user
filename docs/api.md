@@ -153,4 +153,4 @@ enforced by this service's code.
 Profile lookup, public user search, self-join, physical deletion, and reactivation are not
 exposed. Emergency disable and the identity-action outbox worker are private Cloud Run Job
 operations, not HTTP endpoints. Deployment, probes, and IAM are documented in
-[`../docs-deployment.md`](../docs-deployment.md).
+[`deployment.md`](deployment.md).
