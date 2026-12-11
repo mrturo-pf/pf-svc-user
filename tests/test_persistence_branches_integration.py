@@ -275,6 +275,24 @@ async def test_administrator_leaves_when_another_administrator_remains(
 
 
 @pytest.mark.asyncio
+async def test_plain_member_can_leave_but_an_outsider_cannot(seed: Seeder) -> None:
+    """Any active member may leave; non-members see the workspace as not found."""
+    admin = await seed.user("admin")
+    member = await seed.user("member")
+    outsider = await seed.user("outsider")
+    workspace_id = await seed.workspace([(admin, True), (member, False)])
+
+    async with seed.factory() as session:
+        repository = SqlAlchemyWorkspaceRepository(session)
+        with pytest.raises(LookupError, match="WORKSPACE_NOT_FOUND"):
+            await repository.leave(outsider, workspace_id)
+        await repository.leave(member, workspace_id)
+        remaining = await repository.members(admin, workspace_id)
+
+    assert [item.user_id for item in remaining] == [admin]
+
+
+@pytest.mark.asyncio
 async def test_invitation_creation_requires_active_administered_workspace(
     seed: Seeder,
 ) -> None:
