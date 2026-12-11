@@ -98,7 +98,7 @@ only active workspaces where the caller is an active member. Physical deletion i
 | `POST` | `/workspaces/{workspace_id}/members/{target_user_id}/promote` | `204` | `401`, `403` `WORKSPACE_ADMIN_REQUIRED`, `404` `WORKSPACE_NOT_FOUND`/`MEMBER_NOT_FOUND` |
 | `POST` | `/workspaces/{workspace_id}/members/{target_user_id}/demote` | `204` | `401`, `404` `WORKSPACE_NOT_FOUND`/`MEMBER_NOT_FOUND`, `409` `WORKSPACE_ADMIN_REQUIRED`/`WORKSPACE_ADMIN_TRANSFER_REQUIRED` |
 | `DELETE` | `/workspaces/{workspace_id}/members/{target_user_id}` | `204` | `401`, `404` `WORKSPACE_NOT_FOUND`/`MEMBER_NOT_FOUND`, `409` `WORKSPACE_ADMIN_REQUIRED`/`WORKSPACE_LAST_MEMBER`/`WORKSPACE_ADMIN_TRANSFER_REQUIRED` |
-| `POST` | `/workspaces/{workspace_id}/members/leave` | `204` | `401`, `404` `WORKSPACE_NOT_FOUND`/`MEMBER_NOT_FOUND`, `409` `WORKSPACE_ADMIN_REQUIRED`/`WORKSPACE_ADMIN_TRANSFER_REQUIRED` |
+| `POST` | `/workspaces/{workspace_id}/members/leave` | `204` | `401`, `404` `WORKSPACE_NOT_FOUND`, `409` `WORKSPACE_ADMIN_TRANSFER_REQUIRED` |
 
 All member routes operate on active workspaces and lock the active member set. Demoting,
 removing, or leaving as the only administrator returns `409`

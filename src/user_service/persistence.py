@@ -328,10 +328,10 @@ class SqlAlchemyWorkspaceRepository:
         await self.session.commit()
         return await self.get(user_id, workspace_id)
 
-    async def _locked_members(
+    async def _active_members(
         self, user_id: int, workspace_id: int
     ) -> list[WorkspaceMemberModel]:
-        """Lock and return active members after verifying caller administration."""
+        """Lock and return active members after verifying the caller belongs."""
         workspace = await self.session.scalar(
             select(WorkspaceModel)
             .where(WorkspaceModel.id == workspace_id, WorkspaceModel.status == "ACTIVE")
@@ -348,9 +348,16 @@ class SqlAlchemyWorkspaceRepository:
             .with_for_update()
         )
         members = list(result.scalars())
-        caller = next((member for member in members if member.user_id == user_id), None)
-        if caller is None:
+        if not any(member.user_id == user_id for member in members):
             raise LookupError("WORKSPACE_NOT_FOUND")
+        return members
+
+    async def _locked_members(
+        self, user_id: int, workspace_id: int
+    ) -> list[WorkspaceMemberModel]:
+        """Lock and return active members after verifying caller administration."""
+        members = await self._active_members(user_id, workspace_id)
+        caller = next(member for member in members if member.user_id == user_id)
         if not caller.is_administrator:
             raise PermissionError("WORKSPACE_ADMIN_REQUIRED")
         return members
@@ -419,9 +426,9 @@ class SqlAlchemyWorkspaceRepository:
         await self.session.commit()
 
     async def leave(self, user_id: int, workspace_id: int) -> None:
-        """Leave a workspace, archiving it only when the caller is its sole member."""
-        members = await self._locked_members(user_id, workspace_id)
-        # _locked_members guarantees the caller is an active member.
+        """Leave a workspace as any active member; the sole member archives it."""
+        members = await self._active_members(user_id, workspace_id)
+        # _active_members guarantees the caller is an active member.
         target = next(member for member in members if member.user_id == user_id)
         if len(members) == 1:
             await self.session.execute(
