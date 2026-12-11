@@ -16,10 +16,20 @@
 #   echo -n "<postgresql+asyncpg connection string>" | \
 #     gcloud secrets create PF_SVC_USER_DATABASE_URL --data-file=-
 #
-#   # 3. Runtime service account (pf-svc-user) and keyless deployer service
-#   #    account (pf-svc-user-deployer) bound to the GitHub OIDC workload
-#   #    identity provider. The runtime account gets secretAccessor on
+#   # 3. Runtime service account (pf-svc-user): secretAccessor on
 #   #    PF_SVC_USER_DATABASE_URL only.
+#
+#   # 4. Keyless deployer service account (pf-svc-user-deployer):
+#   #    - project roles: run.admin, artifactregistry.writer, iam.serviceAccountUser
+#   #    - roles/iam.workloadIdentityUser and roles/iam.serviceAccountTokenCreator
+#   #      for principalSet .../attribute.repository/mrturo-pf/pf-svc-user
+#   #    - roles/iam.serviceAccountTokenCreator on itself (mints the smoke-test
+#   #      identity token; mirrors pf-svc-reference-deployer)
+#   #    - roles/run.invoker on the pf-svc-user Cloud Run service
+#
+#   # 5. Add mrturo-pf/pf-svc-user to the attribute condition of the shared
+#   #    Workload Identity provider (github-actions-oidc). The deploy job must
+#   #    run on main in the GCP GitHub environment.
 #
 # This service has no API-key secret: business routes trust only the
 # X-PF-User-ID context produced by pf-svc-gateway-proxy.

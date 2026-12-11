@@ -43,9 +43,26 @@ Required checks `Documentation links` (shared `pf-svc-common` checker) and
 `MAIL_FROM`, `MAIL_TO`, and optionally `GCP_CLOUD_SQL_INSTANCE`. Authentication to GCP uses
 Workload Identity Federation; no service-account key is stored.
 
+## One-time GCP setup
+
+The deploy pipeline needs these resources (see the header of `deploy.yml` for the details):
+
+- Artifact Registry repository `pf-svc-user` and Secret Manager secret
+  `PF_SVC_USER_DATABASE_URL`.
+- Runtime service account `pf-svc-user` and deployer service account
+  `pf-svc-user-deployer`, with the roles listed in `deploy.yml`.
+- `mrturo-pf/pf-svc-user` allowed by the shared `github-actions-oidc` provider condition.
+- The `GCP` GitHub environment on this repository.
+
 ## Troubleshooting
 
 - **Quality gate failing:** reproduce locally with `make check`.
+- **`rejected by the attribute condition`:** the repository is missing from the shared
+  Workload Identity provider condition.
+- **Smoke test `PERMISSION_DENIED` on `getAccessToken`:** check the deployer's
+  `serviceAccountTokenCreator` bindings; new IAM bindings can take a few minutes to apply.
+- **Smoke test `uptime_seconds ... STALE revision`:** the check only holds right after a
+  deploy; re-running the job later fails by design. Re-run the whole workflow instead.
 - **Missing Secret Manager secret:** create `PF_SVC_USER_DATABASE_URL`; see the header of
   `deploy.yml`.
 
