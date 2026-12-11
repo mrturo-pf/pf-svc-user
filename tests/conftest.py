@@ -1,0 +1,100 @@
+"""Shared test configuration: provision PostgreSQL for integration tests.
+
+When ``PF_SVC_USER_DATABASE_URL`` is already set, that database is used as-is.
+Otherwise a disposable PostgreSQL container is started and the ``USR_`` schema is
+created by replaying the ``pf-db`` Alembic migration that owns it, so the tests
+exercise the real DDL (constraints and partial indexes) instead of a copy.
+``pf-db`` is read from ``PF_DB_PATH`` (default: the sibling ``../pf-db`` checkout).
+"""
+
+import asyncio
+import importlib.util
+import os
+import sys
+import types
+from pathlib import Path
+
+import asyncpg
+import pytest
+
+_DATABASE_URL_ENV = "PF_SVC_USER_DATABASE_URL"
+_SCHEMA_MIGRATION = "0026_user_identity_workspace_schema.py"
+_STATE: dict[str, object] = {"container": None, "message": ""}
+
+
+def _pf_db_path() -> Path:
+    """Resolve the pf-db checkout that owns the USR_ schema."""
+    configured = os.getenv("PF_DB_PATH")
+    base = Path(configured) if configured else Path(__file__).parents[2] / "pf-db"
+    return base if base.is_absolute() else (Path.cwd() / base).resolve()
+
+
+def _schema_statements(pf_db: Path) -> list[str]:
+    """Collect the SQL the pf-db migration executes, without importing Alembic."""
+    statements: list[str] = []
+    op = types.SimpleNamespace(execute=statements.append)
+    stub = types.ModuleType("alembic")
+    stub.op = op  # type: ignore[attr-defined]
+    previous = sys.modules.get("alembic")
+    sys.modules["alembic"] = stub
+    try:
+        path = pf_db / "alembic" / "versions" / _SCHEMA_MIGRATION
+        spec = importlib.util.spec_from_file_location("pf_db_usr_schema", path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.upgrade()
+    finally:
+        if previous is None:
+            del sys.modules["alembic"]
+        else:
+            sys.modules["alembic"] = previous
+    return statements
+
+
+async def _apply_schema(database_url: str, statements: list[str]) -> None:
+    """Create the USR_ schema in the disposable database."""
+    connection = await asyncpg.connect(database_url.replace("+asyncpg", "", 1))
+    try:
+        for statement in statements:
+            await connection.execute(statement)
+    finally:
+        await connection.close()
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Start a disposable PostgreSQL when no database URL is configured."""
+    if os.getenv(_DATABASE_URL_ENV):
+        _STATE["message"] = f"{_DATABASE_URL_ENV} provided; using it"
+        return
+    try:
+        try:
+            from testcontainers.community.postgres import PostgresContainer
+        except ImportError:  # testcontainers < 4.15 only ships the old path
+            from testcontainers.postgres import PostgresContainer
+
+        statements = _schema_statements(_pf_db_path())
+        container = PostgresContainer("postgres:16-alpine", driver="asyncpg")
+        container.start()
+    except Exception as error:  # noqa: BLE001
+        _STATE["message"] = f"integration database unavailable: {error!r}"
+        return
+    _STATE["container"] = container
+    database_url = container.get_connection_url()
+    asyncio.run(_apply_schema(database_url, statements))
+    os.environ[_DATABASE_URL_ENV] = database_url
+    _STATE["message"] = "disposable PostgreSQL started for integration tests"
+
+
+def pytest_report_header(config: pytest.Config) -> str:
+    """Report how the integration database was provisioned (or why not)."""
+    return f"pf-svc-user integration database: {_STATE['message']}"
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    """Stop the disposable PostgreSQL and clear the URL it provided."""
+    container = _STATE["container"]
+    if container is not None:
+        container.stop()  # type: ignore[attr-defined]
+        os.environ.pop(_DATABASE_URL_ENV, None)
+        _STATE["container"] = None

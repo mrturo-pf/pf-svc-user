@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from support import new_users, purge_fixtures, wipe_user_tables
 from user_service.emergency_disable import emergency_disable
 from user_service.api_types import (
     InvitationAcceptRequest,
@@ -96,15 +97,7 @@ async def test_workspace_crud_enforces_membership_and_archival() -> None:
 
     try:
         async with session_factory() as session:
-            await session.execute(delete(WorkspaceInvitationModel))
-            await session.execute(delete(WorkspaceMemberModel))
-            await session.execute(delete(WorkspaceModel))
-            await session.execute(delete(WorkspaceInvitationModel))
-            await session.execute(delete(WorkspaceMemberModel))
-            await session.execute(delete(WorkspaceModel))
-            await session.execute(delete(IdentityActionOutboxModel))
-            await session.execute(delete(UserModel))
-            await session.execute(delete(RegistrationAllowlistModel))
+            await wipe_user_tables(session)
             session.add(
                 RegistrationAllowlistModel(
                     normalized_email="owner@example.com", is_active=True
@@ -147,15 +140,7 @@ async def test_invitation_requires_matching_verified_email_and_is_single_use() -
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with session_factory() as session:
-            await session.execute(delete(WorkspaceInvitationModel))
-            await session.execute(delete(WorkspaceMemberModel))
-            await session.execute(delete(WorkspaceModel))
-            await session.execute(delete(WorkspaceInvitationModel))
-            await session.execute(delete(WorkspaceMemberModel))
-            await session.execute(delete(WorkspaceModel))
-            await session.execute(delete(IdentityActionOutboxModel))
-            await session.execute(delete(UserModel))
-            await session.execute(delete(RegistrationAllowlistModel))
+            await wipe_user_tables(session)
             session.add_all(
                 [
                     RegistrationAllowlistModel(
@@ -253,12 +238,7 @@ async def test_outbox_worker_retries_failed_identity_actions() -> None:
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with session_factory() as session:
-            await session.execute(delete(WorkspaceInvitationModel))
-            await session.execute(delete(WorkspaceMemberModel))
-            await session.execute(delete(WorkspaceModel))
-            await session.execute(delete(IdentityActionOutboxModel))
-            await session.execute(delete(UserModel))
-            await session.execute(delete(RegistrationAllowlistModel))
+            await wipe_user_tables(session)
             session.add(
                 RegistrationAllowlistModel(
                     normalized_email="worker@example.com", is_active=True
@@ -395,25 +375,8 @@ async def test_emergency_disable_transfers_admin_across_workspaces() -> None:
 
     try:
         async with session_factory() as session:
-            await session.execute(
-                delete(WorkspaceMemberModel).where(
-                    WorkspaceMemberModel.workspace_id.in_(
-                        select(WorkspaceModel.id).where(
-                            WorkspaceModel.name.in_(workspace_names)
-                        )
-                    )
-                )
-            )
-            await session.execute(
-                delete(WorkspaceModel).where(WorkspaceModel.name.in_(workspace_names))
-            )
-            await session.execute(
-                delete(UserModel).where(UserModel.identity_uid.in_(identity_uids))
-            )
-            users = [
-                UserModel(identity_uid=uid, email=f"{uid}@example.com", status="ACTIVE")
-                for uid in identity_uids
-            ]
+            await purge_fixtures(session, workspace_names, identity_uids)
+            users = new_users(identity_uids)
             session.add_all(users)
             await session.flush()
             workspaces = [
@@ -480,36 +443,7 @@ async def test_emergency_disable_transfers_admin_across_workspaces() -> None:
             }
     finally:
         async with session_factory() as session:
-            workspaces = list(
-                await session.scalars(
-                    select(WorkspaceModel).where(
-                        WorkspaceModel.name.in_(workspace_names)
-                    )
-                )
-            )
-            workspace_ids = [workspace.id for workspace in workspaces]
-            if workspace_ids:
-                await session.execute(
-                    delete(WorkspaceMemberModel).where(
-                        WorkspaceMemberModel.workspace_id.in_(workspace_ids)
-                    )
-                )
-                await session.execute(
-                    delete(WorkspaceModel).where(WorkspaceModel.id.in_(workspace_ids))
-                )
-            users = list(
-                await session.scalars(
-                    select(UserModel).where(UserModel.identity_uid.in_(identity_uids))
-                )
-            )
-            for user in users:
-                await session.execute(
-                    delete(IdentityActionOutboxModel).where(
-                        IdentityActionOutboxModel.user_id == user.id
-                    )
-                )
-                await session.delete(user)
-            await session.commit()
+            await purge_fixtures(session, workspace_names, identity_uids)
         await engine.dispose()
 
 
@@ -534,24 +468,8 @@ async def test_emergency_disable_validates_successors_and_archives_sole_member()
 
     try:
         async with session_factory() as session:
-            workspace_query = select(WorkspaceModel.id).where(
-                WorkspaceModel.name.in_(workspace_names)
-            )
-            await session.execute(
-                delete(WorkspaceMemberModel).where(
-                    WorkspaceMemberModel.workspace_id.in_(workspace_query)
-                )
-            )
-            await session.execute(
-                delete(WorkspaceModel).where(WorkspaceModel.name.in_(workspace_names))
-            )
-            await session.execute(
-                delete(UserModel).where(UserModel.identity_uid.in_(identity_uids))
-            )
-            users = [
-                UserModel(identity_uid=uid, email=f"{uid}@example.com", status="ACTIVE")
-                for uid in identity_uids
-            ]
+            await purge_fixtures(session, workspace_names, identity_uids)
+            users = new_users(identity_uids)
             users[2].status = "DISABLED"
             session.add_all(users)
             await session.flush()
@@ -624,36 +542,7 @@ async def test_emergency_disable_validates_successors_and_archives_sole_member()
             assert successor is not None and successor.is_administrator
     finally:
         async with session_factory() as session:
-            workspaces = list(
-                await session.scalars(
-                    select(WorkspaceModel).where(
-                        WorkspaceModel.name.in_(workspace_names)
-                    )
-                )
-            )
-            workspace_ids = [workspace.id for workspace in workspaces]
-            if workspace_ids:
-                await session.execute(
-                    delete(WorkspaceMemberModel).where(
-                        WorkspaceMemberModel.workspace_id.in_(workspace_ids)
-                    )
-                )
-                await session.execute(
-                    delete(WorkspaceModel).where(WorkspaceModel.id.in_(workspace_ids))
-                )
-            users = list(
-                await session.scalars(
-                    select(UserModel).where(UserModel.identity_uid.in_(identity_uids))
-                )
-            )
-            for user in users:
-                await session.execute(
-                    delete(IdentityActionOutboxModel).where(
-                        IdentityActionOutboxModel.user_id == user.id
-                    )
-                )
-                await session.delete(user)
-            await session.commit()
+            await purge_fixtures(session, workspace_names, identity_uids)
         await engine.dispose()
 
 
@@ -677,25 +566,8 @@ async def test_self_deactivation_preserves_membership_and_rejects_sole_admin() -
 
     try:
         async with session_factory() as session:
-            await session.execute(
-                delete(WorkspaceMemberModel).where(
-                    WorkspaceMemberModel.workspace_id.in_(
-                        select(WorkspaceModel.id).where(
-                            WorkspaceModel.name.in_(workspace_names)
-                        )
-                    )
-                )
-            )
-            await session.execute(
-                delete(WorkspaceModel).where(WorkspaceModel.name.in_(workspace_names))
-            )
-            await session.execute(
-                delete(UserModel).where(UserModel.identity_uid.in_(identity_uids))
-            )
-            users = [
-                UserModel(identity_uid=uid, email=f"{uid}@example.com", status="ACTIVE")
-                for uid in identity_uids
-            ]
+            await purge_fixtures(session, workspace_names, identity_uids)
+            users = new_users(identity_uids)
             session.add_all(users)
             await session.flush()
             workspaces = [
@@ -775,36 +647,7 @@ async def test_self_deactivation_preserves_membership_and_rejects_sole_admin() -
             assert len(active_admin_memberships) == 2
     finally:
         async with session_factory() as session:
-            workspaces = list(
-                await session.scalars(
-                    select(WorkspaceModel).where(
-                        WorkspaceModel.name.in_(workspace_names)
-                    )
-                )
-            )
-            workspace_ids = [workspace.id for workspace in workspaces]
-            if workspace_ids:
-                await session.execute(
-                    delete(WorkspaceMemberModel).where(
-                        WorkspaceMemberModel.workspace_id.in_(workspace_ids)
-                    )
-                )
-                await session.execute(
-                    delete(WorkspaceModel).where(WorkspaceModel.id.in_(workspace_ids))
-                )
-            users = list(
-                await session.scalars(
-                    select(UserModel).where(UserModel.identity_uid.in_(identity_uids))
-                )
-            )
-            for user in users:
-                await session.execute(
-                    delete(IdentityActionOutboxModel).where(
-                        IdentityActionOutboxModel.user_id == user.id
-                    )
-                )
-                await session.delete(user)
-            await session.commit()
+            await purge_fixtures(session, workspace_names, identity_uids)
         await engine.dispose()
 
 
@@ -847,10 +690,7 @@ async def test_concurrent_membership_changes_preserve_workspace_invariants() -> 
             await session.execute(
                 delete(UserModel).where(UserModel.identity_uid.in_(identity_uids))
             )
-            users = [
-                UserModel(identity_uid=uid, email=f"{uid}@example.com", status="ACTIVE")
-                for uid in identity_uids
-            ]
+            users = new_users(identity_uids)
             session.add_all(users)
             await session.flush()
             workspace = WorkspaceModel(
