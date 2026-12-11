@@ -47,7 +47,7 @@ It does not own monetary data, reference data, or payroll behavior.
   by `pf-svc-gateway-proxy`.
 - **Request correlation:** the root
   [`X-Request-ID` contract](https://github.com/mrturo-pf/pf-base/blob/main/AGENTS.md#shared-rules)
-  applies. The service does not implement it yet; the gap is tracked as `IMP-032`
+  applies. The service does not implement it yet; the gap is tracked
   ([pf-base#57](https://github.com/mrturo-pf/pf-base/issues/57)).
 - **Database identity:** follow the root
   [dedicated database identity rule](https://github.com/mrturo-pf/pf-base/blob/main/AGENTS.md#dedicated-database-identities).
