@@ -1,6 +1,6 @@
 # `pf-svc-user` test matrix
 
-This matrix is the release evidence for IMP-022. PostgreSQL integration tests require
+This matrix is the release evidence. PostgreSQL integration tests require
 `PF_SVC_USER_DATABASE_URL`; without it they are skipped by the repository's integration guard.
 
 | Category | Coverage | Test location |
@@ -22,7 +22,7 @@ uv run pytest -q
 PF_SVC_USER_DATABASE_URL=postgresql+asyncpg://... uv run pytest -q
 ```
 
-The local PostgreSQL validation for the current IMP-022 slice passed all API and integration
+The local PostgreSQL validation for the current slice passed all API and integration
 scenarios, including self-deactivation and concurrent workspace invariants. The non-PostgreSQL
 command remains useful for fast unit/API/contract checks and reports integration skips explicitly;
 it is not treated as equivalent to the database-backed run.
