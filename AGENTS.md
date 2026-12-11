@@ -81,8 +81,8 @@ Follow the root
 [contribution workflow](https://github.com/mrturo-pf/pf-base/blob/main/AGENTS.md#repository-contribution-workflow),
 [shared rules](https://github.com/mrturo-pf/pf-base/blob/main/AGENTS.md#shared-rules),
 and [GitHub and network operations](https://github.com/mrturo-pf/pf-base/blob/main/AGENTS.md#github-and-network-operations).
-Required checks: `Validation / Test & lint`, `Validation / Build & security scan`, and
-`Documentation language`. Never commit secrets, `.env` files, or provider credentials.
+Required checks: `Validation / Test & lint`, `Validation / Build & security scan`,
+`Documentation language`, and `docs-links / Documentation links`. Never commit secrets, `.env` files, or provider credentials.
 
 ## References
 
