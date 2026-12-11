@@ -1,4 +1,15 @@
-# Job and Scheduler deployment
+# Deployment
+
+## Service (Cloud Run)
+
+`pf-svc-user` deploys automatically to Cloud Run from `.github/workflows/deploy.yml`
+after a pull request is merged into protected `main` (see
+[`.github/workflows/README.md`](../.github/workflows/README.md)). It runs scale-to-zero
+(`--min-instances=0`), requires IAM authentication, and reads `PF_SVC_USER_DATABASE_URL`
+from Secret Manager. Its runtime database role is the dedicated `USR_`-scoped role, never
+an owner credential. Production traffic reaches it only through `pf-svc-gateway-proxy`.
+
+## Job and Scheduler deployment
 
 This document defines the deployment shape for the Identity Platform outbox worker. It is
 operational guidance, not an instruction to deploy from a developer checkout.

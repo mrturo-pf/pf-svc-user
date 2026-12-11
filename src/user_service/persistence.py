@@ -40,7 +40,7 @@ class IdentityActionOutboxModel(Base):
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
     attempts: Mapped[int] = mapped_column(nullable=False, default=0)
-    available_at: Mapped[object] = mapped_column(
+    available_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
     processed_at: Mapped[object | None] = mapped_column(
@@ -421,9 +421,8 @@ class SqlAlchemyWorkspaceRepository:
     async def leave(self, user_id: int, workspace_id: int) -> None:
         """Leave a workspace, archiving it only when the caller is its sole member."""
         members = await self._locked_members(user_id, workspace_id)
-        target = next((member for member in members if member.user_id == user_id), None)
-        if target is None:
-            raise LookupError("MEMBER_NOT_FOUND")
+        # _locked_members guarantees the caller is an active member.
+        target = next(member for member in members if member.user_id == user_id)
         if len(members) == 1:
             await self.session.execute(
                 update(WorkspaceModel)
@@ -452,7 +451,9 @@ class WorkspaceInvitationModel(Base):
     normalized_email: Mapped[str] = mapped_column(String(320), nullable=False)
     token_digest: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
-    expires_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
     accepted_at: Mapped[object | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

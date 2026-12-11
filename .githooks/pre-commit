@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# pre-commit: lint · dead-code · typecheck
+# Skip in emergencies with: git commit --no-verify
+set -euo pipefail
+
+VENV=".venv"
+if [ ! -d "$VENV" ]; then
+  echo "❌  Virtualenv not found. Run: make install"
+  exit 1
+fi
+export PATH="$VENV/bin:$PATH"
+
+FAILED=0
+
+echo "==> [pre-commit] lint"
+if ! ruff check src tests; then
+  FAILED=1
+fi
+if ! ruff format --check src tests; then
+  FAILED=1
+fi
+
+if [ "$FAILED" -ne 0 ]; then
+  echo ""
+  echo "⚠️  Lint failed. Run 'make lint' to auto-fix, then re-stage and commit."
+  exit 1
+fi
+
+echo "==> [pre-commit] dead-code"
+vulture --config pyproject.toml
+
+echo "==> [pre-commit] typecheck"
+mypy src
+
+echo "==> [pre-commit] word-check (banned terms across the pf ecosystem)"
+WORD_CHECK="../../scripts/quality/replace-words.py"
+if [ -f "$WORD_CHECK" ]; then
+  if ! python3 "$WORD_CHECK"; then
+    echo ""
+    echo "Pending word replacements found across the ecosystem (see above)."
+    echo "Run 'python3 $WORD_CHECK --apply' to fix, then re-stage and commit."
+    exit 1
+  fi
+else
+  echo "Skipping word-check: $WORD_CHECK not found (standalone checkout without the pf-base root?)"
+fi
+
+echo "==> [pre-commit] language-check"
+LANGUAGE_CHECK="../../scripts/quality/check-language.py"
+if [ -f "$LANGUAGE_CHECK" ]; then
+  if ! python3 "$LANGUAGE_CHECK" --staged --mode comments; then
+    echo ""
+    echo "English-language documentation check failed."
+    echo "Use 'python3 $LANGUAGE_CHECK --staged --mode comments --report' for details."
+    exit 1
+  fi
+else
+  echo "Skipping language-check: $LANGUAGE_CHECK not found (standalone checkout without the pf-base root?)"
+fi
+
+echo ""
+echo "pre-commit checks passed"

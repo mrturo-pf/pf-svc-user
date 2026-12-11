@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# pre-push: full duplicate-code detection, matching CI
+# Skip in emergencies with: git push --no-verify
+set -euo pipefail
+
+echo "==> [pre-push] duplicate-code (full repository)"
+make --no-print-directory duplicate-code
+
+echo ""
+echo "pre-push checks passed"
+echo ""
+echo "Run 'make check' before merging to main."

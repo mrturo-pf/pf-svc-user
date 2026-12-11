@@ -1,12 +1,17 @@
 # `pf-svc-user` test matrix
 
-This matrix is the release evidence. PostgreSQL integration tests require
-`PF_SVC_USER_DATABASE_URL`; without it they are skipped by the repository's integration guard.
+This matrix is the release evidence. PostgreSQL integration tests use
+`PF_SVC_USER_DATABASE_URL` when it is set. Otherwise `tests/conftest.py` starts a disposable
+PostgreSQL container (Docker required) and creates the `USR_` schema by replaying the `pf-db`
+migration that owns it (`PF_DB_PATH`, default `../pf-db`). If neither is available the
+integration tests are skipped and `make test-cov` fails its 100% coverage gate.
 
 | Category | Coverage | Test location |
 |---|---|---|
 | Unit | trusted user-context validation and stable `401` error | `tests/test_unit.py` |
-| Repository | JIT lifecycle, workspace CRUD/archival, invitation persistence, outbox retry | `tests/test_persistence_integration.py` |
+| Repository | JIT lifecycle, workspace CRUD/archival, invitation persistence, outbox retry | `tests/test_persistence_integration.py`, `tests/test_persistence_branches_integration.py` |
+| Routes | every route's success body and stable `404`/`403`/`409` error mapping | `tests/test_api_routes.py` |
+| Infrastructure | database URL handling, request-scoped sessions, Identity Platform client, outbox job and emergency-disable edge cases | `tests/test_infrastructure_unit.py` |
 | API | health, introspection, confirmation, auth-time, deactivation, reactivation absence | `tests/test_api.py` |
 | Concurrency | outbox single-claim and concurrent membership changes | `tests/test_persistence_integration.py` |
 | Contract | OpenAPI approved paths, no user-search/reactivation, public health response | `tests/test_contract.py` |
@@ -17,9 +22,9 @@ This matrix is the release evidence. PostgreSQL integration tests require
 ## Reproducible commands
 
 ```bash
-uv run ruff check .
-uv run pytest -q
-PF_SVC_USER_DATABASE_URL=postgresql+asyncpg://... uv run pytest -q
+make check                                                    # all CI quality gates
+make test-cov                                                 # tests with the 100% coverage gate
+PF_SVC_USER_DATABASE_URL=postgresql+asyncpg://... make test   # use an existing database
 ```
 
 The local PostgreSQL validation for the current slice passed all API and integration

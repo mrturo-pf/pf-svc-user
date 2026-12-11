@@ -48,8 +48,12 @@ def test_health_is_public() -> None:
     """Health returns liveness without authentication."""
     response = client.get("/health")
 
+    body = response.json()
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert set(body) == {"status", "service", "uptime_seconds"}
+    assert body["status"] == "ok"
+    assert body["service"] == "pf-svc-user"
+    assert body["uptime_seconds"] >= 0
 
 
 def test_introspection_jit_provisions_verified_identity() -> None:

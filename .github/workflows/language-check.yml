@@ -13,15 +13,12 @@ jobs:
     name: Documentation language
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout service repository
-        uses: actions/checkout@v4
-      - name: Checkout ecosystem validation tools
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: mrturo-pf/pf-base
           path: ecosystem-root
-      - name: Validate Markdown language
-        run: |
+      - run: |
           python3 ecosystem-root/scripts/quality/check-language.py --all --mode markdown
           python3 ecosystem-root/scripts/quality/check-language.py --all --mode comments
           python3 ecosystem-root/scripts/quality/check-language.py --all --mode user-facing --report

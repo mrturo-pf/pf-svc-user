@@ -3,12 +3,12 @@
 import os
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from support import new_users, purge_fixtures
 from user_service.persistence import (
     SqlAlchemyWorkspaceRepository,
-    UserModel,
     WorkspaceMemberModel,
     WorkspaceModel,
 )
@@ -34,24 +34,8 @@ async def test_remove_rejects_last_member_and_last_administrator() -> None:
 
     try:
         async with session_factory() as session:
-            workspace_query = select(WorkspaceModel.id).where(
-                WorkspaceModel.name.in_(workspace_names)
-            )
-            await session.execute(
-                delete(WorkspaceMemberModel).where(
-                    WorkspaceMemberModel.workspace_id.in_(workspace_query)
-                )
-            )
-            await session.execute(
-                delete(WorkspaceModel).where(WorkspaceModel.name.in_(workspace_names))
-            )
-            await session.execute(
-                delete(UserModel).where(UserModel.identity_uid.in_(user_uids))
-            )
-            users = [
-                UserModel(identity_uid=uid, email=f"{uid}@example.com", status="ACTIVE")
-                for uid in user_uids
-            ]
+            await purge_fixtures(session, workspace_names, user_uids)
+            users = new_users(user_uids)
             session.add_all(users)
             await session.flush()
             last_member_workspace, last_admin_workspace = [
@@ -111,25 +95,5 @@ async def test_remove_rejects_last_member_and_last_administrator() -> None:
             assert len(remaining) == 3
     finally:
         async with session_factory() as session:
-            workspaces = list(
-                await session.scalars(
-                    select(WorkspaceModel).where(
-                        WorkspaceModel.name.in_(workspace_names)
-                    )
-                )
-            )
-            workspace_ids = [workspace.id for workspace in workspaces]
-            if workspace_ids:
-                await session.execute(
-                    delete(WorkspaceMemberModel).where(
-                        WorkspaceMemberModel.workspace_id.in_(workspace_ids)
-                    )
-                )
-                await session.execute(
-                    delete(WorkspaceModel).where(WorkspaceModel.id.in_(workspace_ids))
-                )
-            await session.execute(
-                delete(UserModel).where(UserModel.identity_uid.in_(user_uids))
-            )
-            await session.commit()
+            await purge_fixtures(session, workspace_names, user_uids)
         await engine.dispose()

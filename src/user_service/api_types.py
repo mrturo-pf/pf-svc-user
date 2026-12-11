@@ -10,6 +10,8 @@ class HealthResponse(BaseModel):
     """Public liveness response."""
 
     status: str = "ok"
+    service: str = "pf-svc-user"
+    uptime_seconds: float
 
 
 class IntrospectionRequest(BaseModel):
