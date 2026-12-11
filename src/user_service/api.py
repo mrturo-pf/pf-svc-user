@@ -1,5 +1,6 @@
 """HTTP adapters for the PF user service."""
 
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated
@@ -83,11 +84,14 @@ class InMemoryUserRepository:
 
 app = FastAPI(title="pf-svc-user", version="0.1.0")
 
+# Captured once, at process start (module import time), to compute uptime.
+_START_TIME = time.monotonic()
+
 
 @app.get("/health", response_model=HealthResponse, status_code=status.HTTP_200_OK)
 def health() -> HealthResponse:
     """Expose liveness without revealing dependency health."""
-    return HealthResponse()
+    return HealthResponse(uptime_seconds=round(time.monotonic() - _START_TIME, 3))
 
 
 @app.post(
@@ -246,9 +250,7 @@ async def promote_member(
         raise HTTPException(status_code=403, detail=str(error)) from error
 
 
-@app.post(
-    "/workspaces/{workspace_id}/members/{target_user_id}/demote", status_code=204
-)
+@app.post("/workspaces/{workspace_id}/members/{target_user_id}/demote", status_code=204)
 async def demote_member(
     workspace_id: int,
     target_user_id: int,

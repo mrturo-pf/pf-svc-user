@@ -53,7 +53,7 @@ documented in the `pf-svc-gateway-proxy` repository, not here.
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/health` | Liveness only. Returns `200` `{"status": "ok"}`. Does not query PostgreSQL or any other dependency and is not readiness evidence. |
+| `GET` | `/health` | Liveness only. Returns `200` `{"status": "ok", "service": "pf-svc-user", "uptime_seconds": <float>}`; the deployment smoke test relies on `service` and `uptime_seconds`. Does not query PostgreSQL or any other dependency and is not readiness evidence. |
 | `GET` | `/docs`, `/redoc`, `/openapi.json` | FastAPI-generated documentation and schema. |
 
 ### Identity (private)
