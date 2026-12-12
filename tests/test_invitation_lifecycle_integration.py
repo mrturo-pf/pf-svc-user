@@ -9,7 +9,12 @@ import pytest
 from sqlalchemy import select, update
 
 from support import Seeder
-from user_service.api_types import InvitationAcceptRequest, InvitationCreateRequest
+from user_service.api_types import (
+    InvitationAcceptRequest,
+    InvitationCreateRequest,
+    InvitationCreateResponse,
+    WorkspaceResponse,
+)
 from user_service.persistence import (
     SqlAlchemyInvitationRepository,
     SqlAlchemyWorkspaceRepository,
@@ -28,6 +33,25 @@ def accept_request(seed: Seeder, token: str, label: str) -> InvitationAcceptRequ
     return InvitationAcceptRequest(
         token=token, email=seed.email(label), email_verified=True
     )
+
+
+async def assert_old_token_dead_and_new_accepted(
+    seed: Seeder,
+    guest: int,
+    workspace: WorkspaceResponse,
+    old: InvitationCreateResponse,
+    new: InvitationCreateResponse,
+) -> None:
+    """Assert the superseded token is dead and its replacement is accepted."""
+    async with seed.factory() as session:
+        repository = SqlAlchemyInvitationRepository(session)
+        with pytest.raises(LookupError, match="^INVITATION_NOT_FOUND$"):
+            await repository.accept(guest, accept_request(seed, old.token, "guest"))
+        await session.rollback()
+        assert (
+            await repository.accept(guest, accept_request(seed, new.token, "guest"))
+            == workspace
+        )
 
 
 async def invitation_row(seed: Seeder, invitation_id: int) -> WorkspaceInvitationModel:
@@ -165,15 +189,7 @@ async def test_reinviting_after_expiry_works_and_old_token_stays_dead(
     assert new.token != old.token
     assert (await invitation_row(seed, old.id)).status == "EXPIRED"
 
-    async with seed.factory() as session:
-        repository = SqlAlchemyInvitationRepository(session)
-        with pytest.raises(LookupError, match="^INVITATION_NOT_FOUND$"):
-            await repository.accept(guest, accept_request(seed, old.token, "guest"))
-        await session.rollback()
-        assert (
-            await repository.accept(guest, accept_request(seed, new.token, "guest"))
-            == workspace
-        )
+    await assert_old_token_dead_and_new_accepted(seed, guest, workspace, old, new)
 
 
 @pytest.mark.asyncio
@@ -336,15 +352,7 @@ async def test_reinviting_after_revoked_works(seed: Seeder) -> None:
 
     assert (await invitation_row(seed, old.id)).status == "REVOKED"
     assert (await invitation_row(seed, new.id)).status == "PENDING"
-    async with seed.factory() as session:
-        repository = SqlAlchemyInvitationRepository(session)
-        with pytest.raises(LookupError, match="^INVITATION_NOT_FOUND$"):
-            await repository.accept(guest, accept_request(seed, old.token, "guest"))
-        await session.rollback()
-        assert (
-            await repository.accept(guest, accept_request(seed, new.token, "guest"))
-            == workspace
-        )
+    await assert_old_token_dead_and_new_accepted(seed, guest, workspace, old, new)
 
 
 @pytest.mark.asyncio
@@ -386,15 +394,7 @@ async def test_reinviting_supersedes_a_valid_pending_invitation(seed: Seeder) ->
     assert (revoked.status, revoked.accepted_at) == ("REVOKED", None)
     assert await pending_count(seed, workspace) == 1
     assert new.id != old.id and new.token != old.token
-    async with seed.factory() as session:
-        repository = SqlAlchemyInvitationRepository(session)
-        with pytest.raises(LookupError, match="^INVITATION_NOT_FOUND$"):
-            await repository.accept(guest, accept_request(seed, old.token, "guest"))
-        await session.rollback()
-        assert (
-            await repository.accept(guest, accept_request(seed, new.token, "guest"))
-            == workspace
-        )
+    await assert_old_token_dead_and_new_accepted(seed, guest, workspace, old, new)
 
 
 @pytest.mark.asyncio
