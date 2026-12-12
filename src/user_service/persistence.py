@@ -320,11 +320,20 @@ class SqlAlchemyWorkspaceRepository:
             raise LookupError("WORKSPACE_NOT_FOUND")
         if not is_administrator:
             raise PermissionError("WORKSPACE_ADMIN_REQUIRED")
-        await self.session.execute(
+        archived = await self.session.execute(
             update(WorkspaceModel)
             .where(WorkspaceModel.id == workspace_id, WorkspaceModel.status == "ACTIVE")
             .values(status="ARCHIVED", archived_at=func.now())
         )
+        if archived.rowcount:  # type: ignore[attr-defined]
+            await self.session.execute(
+                update(WorkspaceInvitationModel)
+                .where(
+                    WorkspaceInvitationModel.workspace_id == workspace_id,
+                    WorkspaceInvitationModel.status == "PENDING",
+                )
+                .values(status="REVOKED")
+            )
         await self.session.commit()
         return await self.get(user_id, workspace_id)
 
@@ -486,18 +495,41 @@ class SqlAlchemyInvitationRepository:
         )
         if admin is not True:
             raise LookupError("WORKSPACE_NOT_FOUND")
+        # FOR NO KEY UPDATE serializes concurrent creates (and archival) per
+        # workspace without blocking membership inserts, so the partial unique
+        # index on PENDING invitations is never hit by two repository writers.
         workspace_status = await self.session.scalar(
-            select(WorkspaceModel.status).where(WorkspaceModel.id == workspace_id)
+            select(WorkspaceModel.status)
+            .where(WorkspaceModel.id == workspace_id)
+            .with_for_update(key_share=True)
         )
         if workspace_status != "ACTIVE":
             raise LookupError("WORKSPACE_NOT_FOUND")
 
         token = secrets.token_urlsafe(32)
-        expires_at = datetime.now(UTC) + timedelta(days=7)
+        now = datetime.now(UTC)
+        expires_at = now + timedelta(days=7)
+        normalized_email = request.email.strip().lower()
+        same_target = (
+            WorkspaceInvitationModel.workspace_id == workspace_id,
+            WorkspaceInvitationModel.normalized_email == normalized_email,
+            WorkspaceInvitationModel.status == "PENDING",
+        )
+        await self.session.execute(
+            update(WorkspaceInvitationModel)
+            .where(*same_target, WorkspaceInvitationModel.expires_at <= now)
+            .values(status="EXPIRED")
+        )
+        # Supersede a still-valid pending invitation: its token becomes dead.
+        await self.session.execute(
+            update(WorkspaceInvitationModel)
+            .where(*same_target)
+            .values(status="REVOKED")
+        )
         invitation = WorkspaceInvitationModel(
             workspace_id=workspace_id,
             invited_by=user_id,
-            normalized_email=request.email.strip().lower(),
+            normalized_email=normalized_email,
             token_digest=hashlib.sha256(token.encode()).hexdigest(),
             status="PENDING",
             expires_at=expires_at,
@@ -525,7 +557,11 @@ class SqlAlchemyInvitationRepository:
             )
             .with_for_update()
         )
-        if invitation is None or invitation.expires_at <= datetime.now(UTC):
+        if invitation is None:
+            raise LookupError("INVITATION_NOT_FOUND")
+        if invitation.expires_at <= datetime.now(UTC):
+            invitation.status = "EXPIRED"
+            await self.session.commit()
             raise LookupError("INVITATION_NOT_FOUND")
         normalized_email = request.email.strip().lower()
         if normalized_email != invitation.normalized_email:

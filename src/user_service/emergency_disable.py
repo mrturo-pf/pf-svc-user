@@ -102,6 +102,8 @@ async def emergency_disable(
             successor_id = successor_by_workspace.get(workspace_id)
             if successor_id is None:
                 raise ValueError("SUCCESSOR_REQUIRED")
+            if successor_id == target_user_id:
+                raise ValueError("SUCCESSOR_IS_TARGET")
             successor = next(
                 (member for member in members if member.user_id == successor_id), None
             )

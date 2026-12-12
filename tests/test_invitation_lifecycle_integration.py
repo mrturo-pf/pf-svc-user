@@ -1,12 +1,12 @@
 """PostgreSQL tests for invitation expiry, revocation, and single use."""
 
+import asyncio
 import hashlib
 import os
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
 
 from support import Seeder
 from user_service.api_types import InvitationAcceptRequest, InvitationCreateRequest
@@ -122,15 +122,6 @@ async def test_expired_invitation_is_rejected_and_grants_no_membership(
     assert (await invitation_row(seed, invitation.id)).accepted_at is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "DEFECT: SqlAlchemyInvitationRepository.accept (persistence.py lines "
-        "520-529) rejects an expired invitation but never persists status "
-        "EXPIRED; the row stays PENDING. Design: acceptance lazily marks it "
-        "EXPIRED."
-    ),
-)
 @pytest.mark.asyncio
 async def test_expired_invitation_is_lazily_marked_expired(seed: Seeder) -> None:
     """Rejecting an expired invitation persists status EXPIRED."""
@@ -152,17 +143,6 @@ async def test_expired_invitation_is_lazily_marked_expired(seed: Seeder) -> None
     assert (await invitation_row(seed, invitation.id)).status == "EXPIRED"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=IntegrityError,
-    reason=(
-        "DEFECT: pf-db migration 0026 declares UNIQUE (workspace_id, "
-        "normalized_email) over all statuses, not a partial index on PENDING, "
-        "so re-inviting an email whose earlier invitation expired violates "
-        "uq_usr_invitation_target. create() (persistence.py lines 495-506) "
-        "neither expires the old row nor handles the conflict."
-    ),
-)
 @pytest.mark.asyncio
 async def test_reinviting_after_expiry_works_and_old_token_stays_dead(
     seed: Seeder,
@@ -183,6 +163,7 @@ async def test_reinviting_after_expiry_works_and_old_token_stays_dead(
             admin, workspace, request
         )
     assert new.token != old.token
+    assert (await invitation_row(seed, old.id)).status == "EXPIRED"
 
     async with seed.factory() as session:
         repository = SqlAlchemyInvitationRepository(session)
@@ -229,14 +210,6 @@ async def test_archiving_blocks_every_pending_invitation(seed: Seeder) -> None:
     assert await active_members(seed, workspace) == {admin, third}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "DEFECT: SqlAlchemyWorkspaceRepository.archive (persistence.py lines "
-        "309-329) only updates USR_WORKSPACE; PENDING invitations are never "
-        "set to REVOKED. Design: archival revokes all PENDING invitations."
-    ),
-)
 @pytest.mark.asyncio
 async def test_archiving_revokes_pending_invitations(seed: Seeder) -> None:
     """Archival marks PENDING invitations REVOKED and keeps ACCEPTED ones."""
@@ -323,3 +296,177 @@ async def test_accepted_invitation_cannot_be_reused_even_after_leaving(
     stored = await invitation_row(seed, invitation.id)
     assert (stored.status, stored.accepted_at) == ("ACCEPTED", accepted_at)
     assert await active_members(seed, workspace) == {admin}
+
+
+async def pending_count(seed: Seeder, workspace_id: int) -> int:
+    """Count PENDING invitations of a workspace."""
+    async with seed.factory() as session:
+        return len(
+            list(
+                await session.scalars(
+                    select(WorkspaceInvitationModel.id).where(
+                        WorkspaceInvitationModel.workspace_id == workspace_id,
+                        WorkspaceInvitationModel.status == "PENDING",
+                    )
+                )
+            )
+        )
+
+
+@pytest.mark.asyncio
+async def test_reinviting_after_revoked_works(seed: Seeder) -> None:
+    """A revoked invitation does not block a fresh one; its token stays dead."""
+    admin = await seed.user("admin")
+    guest = await seed.user("guest")
+    workspace = await seed.workspace([(admin, True)])
+    request = InvitationCreateRequest(email=seed.email("guest"))
+    async with seed.factory() as session:
+        old = await SqlAlchemyInvitationRepository(session).create(
+            admin, workspace, request
+        )
+        await session.execute(
+            update(WorkspaceInvitationModel)
+            .where(WorkspaceInvitationModel.id == old.id)
+            .values(status="REVOKED")
+        )
+        await session.commit()
+        new = await SqlAlchemyInvitationRepository(session).create(
+            admin, workspace, request
+        )
+
+    assert (await invitation_row(seed, old.id)).status == "REVOKED"
+    assert (await invitation_row(seed, new.id)).status == "PENDING"
+    async with seed.factory() as session:
+        repository = SqlAlchemyInvitationRepository(session)
+        with pytest.raises(LookupError, match="^INVITATION_NOT_FOUND$"):
+            await repository.accept(guest, accept_request(seed, old.token, "guest"))
+        await session.rollback()
+        assert (
+            await repository.accept(guest, accept_request(seed, new.token, "guest"))
+            == workspace
+        )
+
+
+@pytest.mark.asyncio
+async def test_reinviting_after_accepted_works(seed: Seeder) -> None:
+    """An accepted invitation stays ACCEPTED and a new PENDING one is allowed."""
+    admin = await seed.user("admin")
+    guest = await seed.user("guest")
+    workspace = await seed.workspace([(admin, True)])
+    request = InvitationCreateRequest(email=seed.email("guest"))
+    async with seed.factory() as session:
+        repository = SqlAlchemyInvitationRepository(session)
+        old = await repository.create(admin, workspace, request)
+        await repository.accept(guest, accept_request(seed, old.token, "guest"))
+        new = await repository.create(admin, workspace, request)
+
+    accepted = await invitation_row(seed, old.id)
+    assert (accepted.status, accepted.accepted_at is not None) == ("ACCEPTED", True)
+    assert (await invitation_row(seed, new.id)).status == "PENDING"
+    assert await pending_count(seed, workspace) == 1
+
+
+@pytest.mark.asyncio
+async def test_reinviting_supersedes_a_valid_pending_invitation(seed: Seeder) -> None:
+    """A still-valid PENDING invitation is revoked; only the new token works."""
+    admin = await seed.user("admin")
+    guest = await seed.user("guest")
+    workspace = await seed.workspace([(admin, True)])
+    request = InvitationCreateRequest(email=seed.email("guest"))
+    async with seed.factory() as session:
+        old = await SqlAlchemyInvitationRepository(session).create(
+            admin, workspace, request
+        )
+    async with seed.factory() as session:
+        new = await SqlAlchemyInvitationRepository(session).create(
+            admin, workspace, request
+        )
+
+    revoked = await invitation_row(seed, old.id)
+    assert (revoked.status, revoked.accepted_at) == ("REVOKED", None)
+    assert await pending_count(seed, workspace) == 1
+    assert new.id != old.id and new.token != old.token
+    async with seed.factory() as session:
+        repository = SqlAlchemyInvitationRepository(session)
+        with pytest.raises(LookupError, match="^INVITATION_NOT_FOUND$"):
+            await repository.accept(guest, accept_request(seed, old.token, "guest"))
+        await session.rollback()
+        assert (
+            await repository.accept(guest, accept_request(seed, new.token, "guest"))
+            == workspace
+        )
+
+
+@pytest.mark.asyncio
+async def test_concurrent_creates_leave_exactly_one_pending_invitation(
+    seed: Seeder,
+) -> None:
+    """Concurrent creates for one pair all succeed; one PENDING survives."""
+    admin = await seed.user("admin")
+    workspace = await seed.workspace([(admin, True)])
+    request = InvitationCreateRequest(email=seed.email("guest"))
+
+    async def create() -> int:
+        async with seed.factory() as session:
+            created = await SqlAlchemyInvitationRepository(session).create(
+                admin, workspace, request
+            )
+        return created.id
+
+    ids = await asyncio.gather(*(create() for _ in range(6)))
+
+    assert len(set(ids)) == 6
+    async with seed.factory() as session:
+        rows = list(
+            await session.scalars(
+                select(WorkspaceInvitationModel).where(
+                    WorkspaceInvitationModel.workspace_id == workspace
+                )
+            )
+        )
+    assert sorted(row.status for row in rows) == ["PENDING"] + ["REVOKED"] * 5
+
+
+@pytest.mark.asyncio
+async def test_expired_acceptance_response_matches_other_not_found_cases(
+    seed: Seeder,
+) -> None:
+    """Marking EXPIRED discloses nothing: the error equals an unknown token's."""
+    admin = await seed.user("admin")
+    guest = await seed.user("guest")
+    workspace = await seed.workspace([(admin, True)])
+    async with seed.factory() as session:
+        invitation = await SqlAlchemyInvitationRepository(session).create(
+            admin, workspace, InvitationCreateRequest(email=seed.email("guest"))
+        )
+    await expire(seed, invitation.id)
+
+    errors = []
+    for token in (invitation.token, "unknown-token-" + "x" * 32):
+        async with seed.factory() as session:
+            with pytest.raises(LookupError) as raised:
+                await SqlAlchemyInvitationRepository(session).accept(
+                    guest, accept_request(seed, token, "guest")
+                )
+        errors.append((type(raised.value), raised.value.args))
+    assert errors[0] == errors[1]
+    assert (await invitation_row(seed, invitation.id)).status == "EXPIRED"
+
+
+@pytest.mark.asyncio
+async def test_archiving_twice_keeps_revoked_rows_and_is_idempotent(
+    seed: Seeder,
+) -> None:
+    """A repeated archive neither errors nor touches already-revoked rows."""
+    admin = await seed.user("admin")
+    workspace = await seed.workspace([(admin, True)])
+    async with seed.factory() as session:
+        invitation = await SqlAlchemyInvitationRepository(session).create(
+            admin, workspace, InvitationCreateRequest(email=seed.email("guest"))
+        )
+        repository = SqlAlchemyWorkspaceRepository(session)
+        await repository.archive(admin, workspace)
+        again = await repository.archive(admin, workspace)
+
+    assert again.status == "ARCHIVED"
+    assert (await invitation_row(seed, invitation.id)).status == "REVOKED"

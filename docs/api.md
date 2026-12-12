@@ -116,6 +116,24 @@ single-use. Unknown, expired, already accepted, email-mismatched, inactive-user,
 archived-workspace cases all return the same `404` `INVITATION_NOT_FOUND` so the endpoint does
 not disclose which condition failed.
 
+Invitation status lifecycle (`PENDING`, `ACCEPTED`, `EXPIRED`, `REVOKED`; at most one `PENDING`
+invitation exists per workspace and normalized email, enforced by the `pf-db` partial unique
+index `uq_usr_invitation_pending`, migration `0030`):
+
+- Expiry is applied lazily. Presenting an expired `PENDING` token persists status `EXPIRED` and
+  still returns the generic `404` `INVITATION_NOT_FOUND`. Creating a new invitation for the same
+  workspace and email also marks that pair's expired `PENDING` rows `EXPIRED`.
+- Re-inviting the same email to the same workspace is always allowed after an earlier invitation
+  was `EXPIRED`, `REVOKED`, or `ACCEPTED`. If a still-valid `PENDING` invitation exists, it is
+  superseded: it becomes `REVOKED` (its token stops working) and the new invitation is the only
+  `PENDING` one. The `201` response is identical in every case, so it discloses neither the
+  registration status of the email nor the existence of an earlier invitation. Concurrent creates
+  for one workspace are serialized by a row lock on the workspace, so all succeed and exactly one
+  invitation stays `PENDING` (the last to commit).
+- Archiving an `ACTIVE` workspace (`PATCH .../archive`) sets all its `PENDING` invitations to
+  `REVOKED` in the same transaction; `ACCEPTED` rows are unchanged. Repeating the archive is
+  idempotent.
+
 ## Schemas
 
 Field constraints come from the OpenAPI schema. All request bodies reject unknown fields.

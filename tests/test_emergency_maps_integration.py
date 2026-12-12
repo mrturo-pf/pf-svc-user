@@ -230,15 +230,6 @@ async def test_emergency_disable_accepts_distinct_and_repeated_successors(
     assert_workspace_invariants(state)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "DEFECT: emergency_disable accepts the target as its own successor "
-        "(emergency_disable.py lines 105-118): the target is an ACTIVE member, "
-        "so it is promoted and then demoted/removed, leaving the workspace "
-        "with active members but no administrator."
-    ),
-)
 @pytest.mark.asyncio
 async def test_emergency_disable_rejects_target_as_its_own_successor(
     seed: Seeder,
@@ -250,7 +241,7 @@ async def test_emergency_disable_rejects_target_as_its_own_successor(
         seed,
         scenario,
         {scenario.first: scenario.target, scenario.second: scenario.good},
-        "SUCCESSOR_",
+        "SUCCESSOR_IS_TARGET",
     )
 
 
