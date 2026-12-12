@@ -2,8 +2,9 @@
 
 When ``PF_SVC_USER_DATABASE_URL`` is already set, that database is used as-is.
 Otherwise a disposable PostgreSQL container is started and the ``USR_`` schema is
-created by replaying the ``pf-db`` Alembic migration that owns it, so the tests
-exercise the real DDL (constraints and partial indexes) instead of a copy.
+created by replaying the ``pf-db`` Alembic migrations that own it (0026, then
+0030), so the tests exercise the real DDL (constraints and partial indexes)
+instead of a copy.
 ``pf-db`` is read from ``PF_DB_PATH`` (default: the sibling ``../pf-db`` checkout).
 """
 
@@ -23,7 +24,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from support import Seeder
 
 _DATABASE_URL_ENV = "PF_SVC_USER_DATABASE_URL"
-_SCHEMA_MIGRATION = "0026_user_identity_workspace_schema.py"
+_SCHEMA_MIGRATIONS = (
+    "0026_user_identity_workspace_schema.py",
+    "0030_invitation_pending_uniqueness.py",
+)
 _STATE: dict[str, object] = {"container": None, "message": ""}
 
 
@@ -35,7 +39,7 @@ def _pf_db_path() -> Path:
 
 
 def _schema_statements(pf_db: Path) -> list[str]:
-    """Collect the SQL the pf-db migration executes, without importing Alembic."""
+    """Collect the SQL the pf-db migrations execute, in order, without Alembic."""
     statements: list[str] = []
     op = types.SimpleNamespace(execute=statements.append)
     stub = types.ModuleType("alembic")
@@ -43,12 +47,13 @@ def _schema_statements(pf_db: Path) -> list[str]:
     previous = sys.modules.get("alembic")
     sys.modules["alembic"] = stub
     try:
-        path = pf_db / "alembic" / "versions" / _SCHEMA_MIGRATION
-        spec = importlib.util.spec_from_file_location("pf_db_usr_schema", path)
-        assert spec is not None and spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        module.upgrade()
+        for index, name in enumerate(_SCHEMA_MIGRATIONS):
+            path = pf_db / "alembic" / "versions" / name
+            spec = importlib.util.spec_from_file_location(f"pf_db_usr_{index}", path)
+            assert spec is not None and spec.loader is not None
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            module.upgrade()
     finally:
         if previous is None:
             del sys.modules["alembic"]

@@ -75,7 +75,7 @@ PF_SVC_USER_DATABASE_URL=postgresql+asyncpg://... make test      # integration
 
 The database-backed run is required for persistence, concurrency, and workspace
 invariant changes. Without `PF_SVC_USER_DATABASE_URL`, `tests/conftest.py` starts a disposable
-PostgreSQL container and replays the `pf-db` `USR_` migration (`PF_DB_PATH`, default
+PostgreSQL container and replays the `pf-db` `USR_` migrations 0026 and 0030 (`PF_DB_PATH`, default
 `../pf-db`); CI enforces 100% coverage through `make test-cov`. See [`docs/test-matrix.md`](docs/test-matrix.md).
 
 ## Workflow
