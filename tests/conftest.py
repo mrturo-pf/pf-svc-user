@@ -12,10 +12,15 @@ import importlib.util
 import os
 import sys
 import types
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import asyncpg
 import pytest
+import pytest_asyncio
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from support import Seeder
 
 _DATABASE_URL_ENV = "PF_SVC_USER_DATABASE_URL"
 _SCHEMA_MIGRATION = "0026_user_identity_workspace_schema.py"
@@ -98,3 +103,15 @@ def pytest_unconfigure(config: pytest.Config) -> None:
         container.stop()  # type: ignore[attr-defined]
         os.environ.pop(_DATABASE_URL_ENV, None)
         _STATE["container"] = None
+
+
+@pytest_asyncio.fixture
+async def seed() -> AsyncIterator[Seeder]:
+    """Provide a seeder bound to the integration database."""
+    engine = create_async_engine(os.environ["PF_SVC_USER_DATABASE_URL"])
+    seeder = Seeder(async_sessionmaker(engine, expire_on_commit=False))
+    try:
+        yield seeder
+    finally:
+        await seeder.cleanup()
+        await engine.dispose()

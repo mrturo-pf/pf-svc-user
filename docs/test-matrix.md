@@ -17,7 +17,13 @@ integration tests are skipped and `make test-cov` fails its 100% coverage gate.
 | Contract | OpenAPI approved paths, no user-search/reactivation, public health response | `tests/test_contract.py` |
 | Self-deactivation | recent auth, stale auth rejection, member ownership preservation, sole-admin rejection, outbox | `tests/test_api.py`, `tests/test_persistence_integration.py` |
 | Admin transfer | successor transfer across multiple workspaces and stable transfer-required rejection | `tests/test_persistence_integration.py` |
+| Emergency-disable maps | rejected incomplete, empty, inactive, non-member, departed-member, and unknown-user successor maps roll back every change (user, memberships, workspaces, outbox); extra map entries for unaffected workspaces are ignored; distinct/repeated successors, sole-member archival, idempotent re-disable, and post-operation member/administrator invariants. Known defect: the target as its own successor is accepted (`xfail`, strict) | `tests/test_emergency_maps_integration.py` |
+| Workspace cardinality | zero-workspace users (JIT, empty list, self-deactivation, empty-map disable), five-plus workspaces (exact listing, ID order, per-workspace isolation of leave/archive/demote), sole member and sole administrator exits, multi-administrator demote/leave/remove/promote | `tests/test_workspace_cardinality_integration.py` |
+| Invitation lifecycle | seven-day expiry, expired-token rejection without membership, accepted-token single use (including after leaving), archived-workspace rejection leaving the row untouched, pending tokens dead after archival. Known defects (`xfail`, strict): expired invitations are never marked `EXPIRED`, archival does not mark `PENDING` invitations `REVOKED`, and re-inviting the same email is blocked by the non-partial `uq_usr_invitation_target` constraint | `tests/test_invitation_lifecycle_integration.py` |
 | Workspace lifecycle | create, first admin, membership, archive, invitation, leave, promote/demote/remove invariants | `tests/test_persistence_integration.py` |
+
+Tests marked `xfail(strict=True)` document defects against the intended design; they fail the
+suite as soon as the behavior is fixed, forcing the marker to be removed.
 
 ## Reproducible commands
 
