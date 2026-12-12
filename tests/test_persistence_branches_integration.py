@@ -1,16 +1,12 @@
 """PostgreSQL tests for workspace, invitation, and user repository branches."""
 
 import os
-import uuid
-from datetime import UTC, datetime
-from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-import pytest_asyncio
-from sqlalchemy import delete, func, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy import func, update
 
+from support import Seeder
 from user_service import emergency_disable as emergency_module
 from user_service.api_types import (
     IntrospectionRequest,
@@ -18,13 +14,9 @@ from user_service.api_types import (
     InvitationCreateRequest,
 )
 from user_service.persistence import (
-    IdentityActionOutboxModel,
     SqlAlchemyInvitationRepository,
     SqlAlchemyUserRepository,
     SqlAlchemyWorkspaceRepository,
-    UserModel,
-    WorkspaceInvitationModel,
-    WorkspaceMemberModel,
     WorkspaceModel,
 )
 
@@ -34,99 +26,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 MISSING_ID = 2_000_000_000
-
-
-class Seeder:
-    """Create uniquely named rows and remove exactly those rows afterwards."""
-
-    def __init__(self, factory: async_sessionmaker) -> None:
-        """Bind the seeder to a session factory."""
-        self.factory = factory
-        self.user_ids: list[int] = []
-        self.workspace_ids: list[int] = []
-        self.suffix = uuid.uuid4().hex[:12]
-
-    def email(self, label: str) -> str:
-        """Return a unique normalized email for this test."""
-        return f"{label}-{self.suffix}@example.com"
-
-    async def user(self, label: str, status: str = "ACTIVE") -> int:
-        """Insert a user and return its ID."""
-        async with self.factory() as session:
-            user = UserModel(
-                identity_uid=f"{label}-{self.suffix}",
-                email=self.email(label),
-                status=status,
-            )
-            session.add(user)
-            await session.commit()
-            self.user_ids.append(user.id)
-            return user.id
-
-    async def workspace(
-        self,
-        members: list[tuple[int, bool]],
-        status: str = "ACTIVE",
-    ) -> int:
-        """Insert a workspace with the given (user_id, is_administrator) members."""
-        async with self.factory() as session:
-            workspace = WorkspaceModel(
-                name=f"ws-{self.suffix}",
-                status=status,
-                created_by=members[0][0],
-                archived_at=datetime.now(UTC) if status == "ARCHIVED" else None,
-            )
-            session.add(workspace)
-            await session.flush()
-            for user_id, administrator in members:
-                session.add(
-                    WorkspaceMemberModel(
-                        workspace_id=workspace.id,
-                        user_id=user_id,
-                        is_administrator=administrator,
-                    )
-                )
-            await session.commit()
-            self.workspace_ids.append(workspace.id)
-            return workspace.id
-
-    async def cleanup(self) -> None:
-        """Delete every row created through this seeder."""
-        async with self.factory() as session:
-            await session.execute(
-                delete(IdentityActionOutboxModel).where(
-                    IdentityActionOutboxModel.user_id.in_(self.user_ids)
-                )
-            )
-            await session.execute(
-                delete(WorkspaceInvitationModel).where(
-                    WorkspaceInvitationModel.workspace_id.in_(self.workspace_ids)
-                )
-            )
-            await session.execute(
-                delete(WorkspaceMemberModel).where(
-                    WorkspaceMemberModel.workspace_id.in_(self.workspace_ids)
-                )
-            )
-            await session.execute(
-                delete(WorkspaceModel).where(WorkspaceModel.id.in_(self.workspace_ids))
-            )
-            await session.execute(
-                delete(UserModel).where(UserModel.id.in_(self.user_ids))
-            )
-            await session.commit()
-
-
-@pytest_asyncio.fixture
-async def seed() -> AsyncIterator[Seeder]:
-    """Provide a seeder bound to the integration database."""
-    engine = create_async_engine(os.environ["PF_SVC_USER_DATABASE_URL"])
-    seeder = Seeder(async_sessionmaker(engine, expire_on_commit=False))
-    try:
-        yield seeder
-    finally:
-        await seeder.cleanup()
-        await engine.dispose()
 
 
 @pytest.mark.asyncio
