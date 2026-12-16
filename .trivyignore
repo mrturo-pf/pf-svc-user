@@ -1,0 +1,3 @@
+# Temporary: shadow-utils login.defs/passwd in the python:3.12-slim base image (Debian 13.8).
+# Fixed in Debian 1:4.17.5-0+deb13u1; remove this entry when the base image ships it.
+CVE-2026-150246 exp:2026-12-23
