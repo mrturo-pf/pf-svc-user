@@ -42,10 +42,24 @@ Platform API and Cloud Run Job execution. Do not broaden roles to make a failed 
 
 ## Scheduler shape
 
-The Scheduler target invokes the Cloud Run Job once per minute (or the cheapest approved cadence)
-and supplies no user data. The Job processes a bounded batch and exits. Retries are safe because
-outbox rows are claimed with `FOR UPDATE SKIP LOCKED`, actions have idempotency keys, and failed
-rows receive a future `available_at` time.
+The Scheduler target invokes the Cloud Run Job **once per hour** (`0 * * * *`, time zone
+`America/Santiago`) and supplies no user data. The Job processes a bounded batch and exits.
+Retries are safe because outbox rows are claimed with `FOR UPDATE SKIP LOCKED`, actions have
+idempotency keys, and failed rows receive a future `available_at` time.
+
+The hourly cadence is deliberate: the user base is tiny and identity actions are rare, so a
+per-minute run mostly started the Job to find an empty outbox at a continuous Cloud Run cost. The
+cadence only bounds how long the Identity Platform disable and refresh-token revocation can lag
+behind an emergency disable or self-deactivation (up to one hour). It does not delay access
+blocking: the status is written to the database first and the gateway proxy honors it within its
+60-second cache. To process the outbox immediately, run the Job by hand:
+
+```bash
+gcloud run jobs execute pf-svc-user-identity-outbox --region REGION
+```
+
+Revisit the cadence if the user base or the volume of identity actions grows. The Scheduler name
+keeps the historical `-minute` suffix; renaming it would require recreating the resource.
 
 Illustrative commands, to be reviewed with project-specific service accounts and secret wiring:
 
@@ -59,7 +73,8 @@ gcloud run jobs deploy pf-svc-user-identity-outbox \
   --set-secrets PF_SVC_USER_DATABASE_URL=SECRET_NAME:VERSION
 
 gcloud scheduler jobs create http pf-svc-user-identity-outbox-minute \
-  --schedule='* * * * *' \
+  --schedule='0 * * * *' \
+  --time-zone='America/Santiago' \
   --uri='https://run.googleapis.com/apis/run.googleapis.com/v1/namespaces/PROJECT/jobs/pf-svc-user-identity-outbox:run' \
   --oauth-service-account-email SCHEDULER_SERVICE_ACCOUNT \
   --oauth-token-scope='https://www.googleapis.com/auth/cloud-platform' \

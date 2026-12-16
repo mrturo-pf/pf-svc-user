@@ -58,7 +58,7 @@ permissions:
 jobs:
   deploy:
     name: Validation
-    uses: mrturo-pf/pf-svc-common/.github/workflows/deploy-reusable.yml@ee1d36c174574e3d0c71f5817c43152a0c20e493
+    uses: mrturo-pf/pf-svc-common/.github/workflows/deploy-reusable.yml@b463ee3fd110cf9448d2a69e550bac4daa82a1c6
     with:
       repo_name: pf-svc-user
       service_name: pf-svc-user
@@ -72,4 +72,5 @@ jobs:
       # the public gateway requires a user JWT the deployer cannot mint.
       smoke_url: ''
       smoke_requires_auth: true
+      trivy_ignorefile: .trivyignore
     secrets: inherit
