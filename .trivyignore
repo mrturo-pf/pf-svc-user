@@ -1,5 +1,0 @@
-# Temporary exception: shadow-utils (passwd, login.defs) HIGH, fix 1:4.17.5-0+deb13u1
-# not yet picked up by `apt-get upgrade` in python:3.12-slim (Debian 13.8) on 2026-12-16.
-# Local privilege escalation; container runs as non-root `appuser` with no shell.
-# Remove once the base image ships the fixed package.
-CVE-2026-150246 exp:2026-12-23
