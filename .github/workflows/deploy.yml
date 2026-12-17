@@ -58,7 +58,7 @@ permissions:
 jobs:
   deploy:
     name: Validation
-    uses: mrturo-pf/pf-svc-common/.github/workflows/deploy-reusable.yml@b463ee3fd110cf9448d2a69e550bac4daa82a1c6
+    uses: mrturo-pf/pf-svc-common/.github/workflows/deploy-reusable.yml@3272b322455be0546ee1778b85481dce3b720640
     with:
       repo_name: pf-svc-user
       service_name: pf-svc-user
