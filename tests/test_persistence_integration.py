@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import delete, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from support import new_users, purge_fixtures, wipe_user_tables
 from user_service.emergency_disable import emergency_disable
@@ -33,6 +33,24 @@ pytestmark = pytest.mark.skipif(
     not os.getenv("PF_SVC_USER_DATABASE_URL"),
     reason="PF_SVC_USER_DATABASE_URL is required for PostgreSQL integration tests",
 )
+
+
+async def add_workspaces(
+    session: AsyncSession,
+    users: list[UserModel],
+    workspace_names: tuple[str, ...],
+    creator: UserModel,
+) -> list[WorkspaceModel]:
+    """Persist the users, then one ACTIVE workspace per name created by `creator`."""
+    session.add_all(users)
+    await session.flush()
+    workspaces = [
+        WorkspaceModel(name=name, status="ACTIVE", created_by=creator.id)
+        for name in workspace_names
+    ]
+    session.add_all(workspaces)
+    await session.flush()
+    return workspaces
 
 
 @pytest.mark.asyncio
@@ -377,14 +395,7 @@ async def test_emergency_disable_transfers_admin_across_workspaces() -> None:
         async with session_factory() as session:
             await purge_fixtures(session, workspace_names, identity_uids)
             users = new_users(identity_uids)
-            session.add_all(users)
-            await session.flush()
-            workspaces = [
-                WorkspaceModel(name=name, status="ACTIVE", created_by=users[0].id)
-                for name in workspace_names
-            ]
-            session.add_all(workspaces)
-            await session.flush()
+            workspaces = await add_workspaces(session, users, workspace_names, users[0])
             session.add_all(
                 [
                     WorkspaceMemberModel(
@@ -568,14 +579,7 @@ async def test_self_deactivation_preserves_membership_and_rejects_sole_admin() -
         async with session_factory() as session:
             await purge_fixtures(session, workspace_names, identity_uids)
             users = new_users(identity_uids)
-            session.add_all(users)
-            await session.flush()
-            workspaces = [
-                WorkspaceModel(name=name, status="ACTIVE", created_by=users[1].id)
-                for name in workspace_names
-            ]
-            session.add_all(workspaces)
-            await session.flush()
+            workspaces = await add_workspaces(session, users, workspace_names, users[1])
             member_workspace, admin_workspace_a, admin_workspace_b = workspaces
             session.add_all(
                 [

@@ -28,6 +28,15 @@ pytestmark = pytest.mark.skipif(
 MISSING_ID = 2_000_000_000
 
 
+async def seed_members_and_outsider(seed: Seeder) -> tuple[int, int, int, int]:
+    """Seed an administrator, a plain member, an outsider and their workspace."""
+    admin = await seed.user("admin")
+    member = await seed.user("member")
+    outsider = await seed.user("outsider")
+    workspace_id = await seed.workspace([(admin, True), (member, False)])
+    return admin, member, outsider, workspace_id
+
+
 @pytest.mark.asyncio
 async def test_unlisted_email_cannot_register(seed: Seeder) -> None:
     """JIT provisioning refuses identities whose email is not allowlisted."""
@@ -60,10 +69,7 @@ async def test_self_deactivation_propagates_unexpected_errors(
 @pytest.mark.asyncio
 async def test_archive_and_member_listing_enforce_membership(seed: Seeder) -> None:
     """Non-members see no workspace and administrators can list members."""
-    admin = await seed.user("admin")
-    member = await seed.user("member")
-    outsider = await seed.user("outsider")
-    workspace_id = await seed.workspace([(admin, True), (member, False)])
+    admin, member, outsider, workspace_id = await seed_members_and_outsider(seed)
 
     async with seed.factory() as session:
         repository = SqlAlchemyWorkspaceRepository(session)
@@ -176,10 +182,7 @@ async def test_administrator_leaves_when_another_administrator_remains(
 @pytest.mark.asyncio
 async def test_plain_member_can_leave_but_an_outsider_cannot(seed: Seeder) -> None:
     """Any active member may leave; non-members see the workspace as not found."""
-    admin = await seed.user("admin")
-    member = await seed.user("member")
-    outsider = await seed.user("outsider")
-    workspace_id = await seed.workspace([(admin, True), (member, False)])
+    admin, member, outsider, workspace_id = await seed_members_and_outsider(seed)
 
     async with seed.factory() as session:
         repository = SqlAlchemyWorkspaceRepository(session)

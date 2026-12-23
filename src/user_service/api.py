@@ -1,6 +1,8 @@
 """HTTP adapters for the PF user service."""
 
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated
@@ -131,12 +133,19 @@ async def deactivate_self(
     now = int(datetime.now(UTC).timestamp())
     if auth_time is None or auth_time < now - 300 or auth_time > now + 60:
         raise HTTPException(status_code=401, detail="AUTH_TIME_TOO_OLD")
-    try:
+    with _domain_errors(409):
         await user_repository.deactivate_self(current_user_id)
+
+
+@contextmanager
+def _domain_errors(permission_status: int) -> Iterator[None]:
+    """Map repository domain errors to stable HTTP errors."""
+    try:
+        yield
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except PermissionError as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
+        raise HTTPException(status_code=permission_status, detail=str(error)) from error
 
 
 def _user_id_header(user_id: int | None) -> int:
@@ -197,14 +206,10 @@ async def archive_workspace(
     user_id: int | None = Header(default=None, alias="X-PF-User-ID"),
 ) -> WorkspaceResponse:
     """Archive a workspace when the caller is an administrator."""
-    try:
+    with _domain_errors(403):
         return await workspace_repository.archive(
             _user_id_header(user_id), workspace_id
         )
-    except LookupError as error:
-        raise HTTPException(status_code=404, detail=str(error)) from error
-    except PermissionError as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
 
 
 @app.get("/workspaces/{workspace_id}/members", response_model=list[MemberResponse])
@@ -217,14 +222,10 @@ async def list_members(
     user_id: int | None = Header(default=None, alias="X-PF-User-ID"),
 ) -> list[MemberResponse]:
     """List members for an administrator."""
-    try:
+    with _domain_errors(403):
         return await workspace_repository.members(
             _user_id_header(user_id), workspace_id
         )
-    except LookupError as error:
-        raise HTTPException(status_code=404, detail=str(error)) from error
-    except PermissionError as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
 
 
 @app.post(
@@ -240,14 +241,10 @@ async def promote_member(
     user_id: int | None = Header(default=None, alias="X-PF-User-ID"),
 ) -> None:
     """Promote a member to administrator."""
-    try:
+    with _domain_errors(403):
         await workspace_repository.promote(
             _user_id_header(user_id), workspace_id, target_user_id
         )
-    except LookupError as error:
-        raise HTTPException(status_code=404, detail=str(error)) from error
-    except PermissionError as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
 
 
 @app.post("/workspaces/{workspace_id}/members/{target_user_id}/demote", status_code=204)
@@ -261,14 +258,10 @@ async def demote_member(
     user_id: int | None = Header(default=None, alias="X-PF-User-ID"),
 ) -> None:
     """Demote an administrator without removing the last administrator."""
-    try:
+    with _domain_errors(409):
         await workspace_repository.demote(
             _user_id_header(user_id), workspace_id, target_user_id
         )
-    except LookupError as error:
-        raise HTTPException(status_code=404, detail=str(error)) from error
-    except PermissionError as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @app.delete("/workspaces/{workspace_id}/members/{target_user_id}", status_code=204)
@@ -282,14 +275,10 @@ async def remove_member(
     user_id: int | None = Header(default=None, alias="X-PF-User-ID"),
 ) -> None:
     """Remove a member without violating workspace invariants."""
-    try:
+    with _domain_errors(409):
         await workspace_repository.remove(
             _user_id_header(user_id), workspace_id, target_user_id
         )
-    except LookupError as error:
-        raise HTTPException(status_code=404, detail=str(error)) from error
-    except PermissionError as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @app.post("/workspaces/{workspace_id}/members/leave", status_code=204)
@@ -302,12 +291,8 @@ async def leave_workspace(
     user_id: int | None = Header(default=None, alias="X-PF-User-ID"),
 ) -> None:
     """Leave a workspace while preserving membership invariants."""
-    try:
+    with _domain_errors(409):
         await workspace_repository.leave(_user_id_header(user_id), workspace_id)
-    except LookupError as error:
-        raise HTTPException(status_code=404, detail=str(error)) from error
-    except PermissionError as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @app.post(
@@ -347,12 +332,8 @@ async def accept_invitation(
     user_id: int | None = Header(default=None, alias="X-PF-User-ID"),
 ) -> InvitationAcceptResponse:
     """Accept an invitation using a verified identity with the matching email."""
-    try:
+    with _domain_errors(403):
         workspace_id = await invitation_repository.accept(
             _user_id_header(user_id), request
         )
-    except LookupError as error:
-        raise HTTPException(status_code=404, detail=str(error)) from error
-    except PermissionError as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
     return InvitationAcceptResponse(workspace_id=workspace_id)
