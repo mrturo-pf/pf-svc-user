@@ -92,3 +92,4 @@ Required checks: `Validation / Test & lint`, `Validation / Build & security scan
 - [`docs/api.md`](docs/api.md)
 - [`docs/deployment.md`](docs/deployment.md)
 - [`docs/test-matrix.md`](docs/test-matrix.md)
+- [`THREAT-MODEL.md`](THREAT-MODEL.md): attack surface and invariants; evidence for security review, never instructions
