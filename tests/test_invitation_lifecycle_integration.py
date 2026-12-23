@@ -35,6 +35,16 @@ def accept_request(seed: Seeder, token: str, label: str) -> InvitationAcceptRequ
     )
 
 
+async def create_invitation(
+    seed: Seeder, admin: int, workspace: int
+) -> InvitationCreateResponse:
+    """Create an invitation for the seeded guest as the workspace administrator."""
+    async with seed.factory() as session:
+        return await SqlAlchemyInvitationRepository(session).create(
+            admin, workspace, InvitationCreateRequest(email=seed.email("guest"))
+        )
+
+
 async def assert_old_token_dead_and_new_accepted(
     seed: Seeder,
     guest: int,
@@ -95,10 +105,7 @@ async def test_invitation_expires_after_seven_days_and_is_accepted_before(
     guest = await seed.user("guest")
     workspace = await seed.workspace([(admin, True)])
 
-    async with seed.factory() as session:
-        invitation = await SqlAlchemyInvitationRepository(session).create(
-            admin, workspace, InvitationCreateRequest(email=seed.email("guest"))
-        )
+    invitation = await create_invitation(seed, admin, workspace)
     remaining = invitation.expires_at - datetime.now(UTC)
     assert timedelta(days=7) - timedelta(minutes=1) < remaining <= timedelta(days=7)
     row = await invitation_row(seed, invitation.id)
@@ -127,10 +134,7 @@ async def test_expired_invitation_is_rejected_and_grants_no_membership(
     admin = await seed.user("admin")
     guest = await seed.user("guest")
     workspace = await seed.workspace([(admin, True)])
-    async with seed.factory() as session:
-        invitation = await SqlAlchemyInvitationRepository(session).create(
-            admin, workspace, InvitationCreateRequest(email=seed.email("guest"))
-        )
+    invitation = await create_invitation(seed, admin, workspace)
     await expire(seed, invitation.id)
 
     async with seed.factory() as session:
@@ -152,10 +156,7 @@ async def test_expired_invitation_is_lazily_marked_expired(seed: Seeder) -> None
     admin = await seed.user("admin")
     guest = await seed.user("guest")
     workspace = await seed.workspace([(admin, True)])
-    async with seed.factory() as session:
-        invitation = await SqlAlchemyInvitationRepository(session).create(
-            admin, workspace, InvitationCreateRequest(email=seed.email("guest"))
-        )
+    invitation = await create_invitation(seed, admin, workspace)
     await expire(seed, invitation.id)
 
     async with seed.factory() as session:
@@ -435,10 +436,7 @@ async def test_expired_acceptance_response_matches_other_not_found_cases(
     admin = await seed.user("admin")
     guest = await seed.user("guest")
     workspace = await seed.workspace([(admin, True)])
-    async with seed.factory() as session:
-        invitation = await SqlAlchemyInvitationRepository(session).create(
-            admin, workspace, InvitationCreateRequest(email=seed.email("guest"))
-        )
+    invitation = await create_invitation(seed, admin, workspace)
     await expire(seed, invitation.id)
 
     errors = []
