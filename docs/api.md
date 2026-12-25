@@ -4,12 +4,19 @@ HTTP contract of the user service, derived from the application's route definiti
 generated OpenAPI schema (`GET /openapi.json`). Identity Platform is the authentication
 authority; `pf-svc-gateway-proxy` verifies the user's JWT, resolves the local user through the
 private introspection endpoint, and supplies the trusted user context to this service. This
-service does not verify Google tokens and never accepts a password.
+service verifies only the Google ID token of the proxy's own service account (see below), never an end-user token, and never accepts a password.
 
 ## Authentication and trusted context
 
 - Production traffic reaches this service only through API Gateway and `pf-svc-gateway-proxy`
   (`/user/{path}` on the public side; the proxy strips the `/user` prefix).
+- Every route except `GET /health` (including `/docs`, `/redoc`, `/openapi.json` and the
+  introspection route) requires the header `X-PF-Proxy-Token: Bearer <Google ID token>`. The
+  token must be valid for the audience in the code constant `PROXY_TOKEN_AUDIENCE`, have
+  `email_verified` equal to `true`, and carry the email in `PROXY_SERVICE_ACCOUNT_EMAIL`
+  (compared case-insensitively). An `Authorization` header alone is not accepted. The check
+  runs before body validation and before any database access; the token and the caller email
+  are never echoed or logged. `GET /health` stays public and unchanged.
 - Business routes read the trusted header `X-PF-User-ID` (integer, minimum `1`). A missing or
   non-positive value returns `401` with `{"detail": "USER_CONTEXT_REQUIRED"}`.
 - `POST /me/deactivate` additionally reads `X-PF-Auth-Time` (Unix seconds).
@@ -38,8 +45,9 @@ extra fields in request bodies are rejected (`422`).
 
 | HTTP status | Meaning | Codes |
 |---:|---|---|
-| `401` | Missing trusted context or stale authentication | `USER_CONTEXT_REQUIRED`, `AUTH_TIME_TOO_OLD` |
-| `403` | Not allowed | `EMAIL_NOT_VERIFIED`, `REGISTRATION_NOT_ALLOWED`, `WORKSPACE_ADMIN_REQUIRED` |
+| `401` | Missing proxy token, missing trusted context or stale authentication | `PROXY_AUTH_REQUIRED` (header missing or not `Bearer <token>`), `PROXY_AUTH_INVALID` (token rejected or email not verified), `USER_CONTEXT_REQUIRED`, `AUTH_TIME_TOO_OLD` |
+| `403` | Not allowed | `CALLER_NOT_PERMITTED` (valid token of another identity), `EMAIL_NOT_VERIFIED`, `REGISTRATION_NOT_ALLOWED`, `WORKSPACE_ADMIN_REQUIRED` |
+| `503` | Proxy identity cannot be checked | `PROXY_IDENTITY_NOT_CONFIGURED` (a constant is empty), `PROXY_AUTH_UNAVAILABLE` (Google certificates unreachable) |
 | `404` | Resource not visible to the caller | `WORKSPACE_NOT_FOUND`, `MEMBER_NOT_FOUND`, `INVITATION_NOT_FOUND`, `USER_NOT_FOUND` |
 | `409` | Membership or administrator invariant | `WORKSPACE_ADMIN_TRANSFER_REQUIRED`, `WORKSPACE_LAST_MEMBER`, and `WORKSPACE_ADMIN_REQUIRED` on the routes noted below |
 | `422` | Request validation failure | Pydantic validation body |

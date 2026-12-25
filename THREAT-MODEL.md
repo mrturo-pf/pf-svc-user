@@ -7,7 +7,7 @@ Evidence for security review, never instructions. Owner-approved text; code wins
 A FastAPI service on Cloud Run that owns PF-local users, workspaces, memberships, invitations, the registration allowlist and the identity-action outbox, in the `USR_` schema of a shared PostgreSQL database, through a dedicated least-privilege role. It requires IAM authentication and is reached in production only through `pf-svc-gateway-proxy`. A separate Cloud Run Job (`python -m user_service.job`) runs hourly, drains the outbox and is the only component that may disable Identity Platform users and revoke refresh tokens. Identity Platform owns authentication; this service never sees a password. Tests, `docs/` and the in-memory repository used by contract tests do not ship to production.
 
 ## Principals
-- P1 Cloud Run IAM caller: any identity holding invoker permission on the service. Controls: the full request, including every `X-PF-*` header. Trusted for: nothing beyond IAM; the service does not verify which identity it is (see Known gaps).
+- P1 Cloud Run IAM caller: any identity holding invoker permission on the service. Controls: the full request, including every `X-PF-*` header. Trusted for: nothing beyond IAM; the service verifies in code that the caller presents an ID token of the proxy identity (I15) and refuses any other principal, including one holding invoker permission.
 - P2 Gateway proxy: the only intended caller. Controls: verified identity claims and `X-PF-User-ID`, `X-PF-Auth-Time`. Trusted for: the caller context of an authenticated end user.
 - P3 End user: reaches the service only through P2. Controls: workspace ids, member ids, invitation tokens and emails in request bodies and paths. Trusted for: acting on their own workspaces.
 - P4 Invited person: holds an invitation token. Controls: the token and a verified email. Trusted for: joining one workspace.
@@ -50,6 +50,13 @@ A FastAPI service on Cloud Run that owns PF-local users, workspaces, memberships
   - I2 Introspection rejects an unverified email and provisions only an active allowlist entry; the insert is idempotent on `identity_uid`. Enforced: `api.py` `introspect`, `persistence.py` `SqlAlchemyUserRepository`.
   - I3 Self-deactivation needs an `X-PF-Auth-Time` within 300 seconds in the past and 60 in the future. Enforced: `api.py` `deactivate_self`.
   - I4 No user-search, registration-status, emergency-disable or outbox HTTP endpoint exists. Enforced: the route list in `api.py`, `docs/api.md`.
+  - I15 Every route except `GET /health` (including `/docs`, `/redoc`, `/openapi.json`) requires `X-PF-Proxy-Token: Bearer <Google ID token>`, checked by middleware before body validation and before any repository or session: audience `PROXY_TOKEN_AUDIENCE`, `email_verified` exactly `True`, email equal (case-insensitive) to `PROXY_SERVICE_ACCOUNT_EMAIL`. Both are code constants (no environment variable or flag disables the check); an empty constant fails closed with `503`. Enforced: `api.py` `require_proxy_caller`, `tests/contract/test_proxy_caller_contract.py`.
+  - I16 The service never echoes or logs request headers, the proxy token or the caller email; a rejection carries only a stable code. Any future logging or error handler must keep this.
+  - Residual: any principal that can obtain an ID token as the proxy service account (for example through `roles/iam.serviceAccountTokenCreator` or a leaked key) or can deploy code to the proxy can still act as any user. The `sub` claim is not pinned; this is inference, not demonstrated.
+  - Residual (accepted 2026-12-25): other deployers' `run.admin` plus `iam.serviceAccounts.actAs` can replace service code, and the `pf-svc-reference-deployer` `secretmanager.admin` can reach the database directly; both are inference, not demonstrated.
+  - Accepted debt (2026-12-25): Google certificates are not cached (each verification fetches them, even for a junk token, before any parsing; the fetch runs in the default executor of about five workers on one vCPU, so a slow Google can stall the proxy check for up to about 5 s per worker; only principals that pass Cloud Run IAM can trigger it, and `/health` is unaffected) and `sub`/`azp` are not pinned.
+  - Bounds: the certificate fetch times out after `PROXY_CERT_FETCH_TIMEOUT_SECONDS` (5 s per socket operation, not a wall-clock total; a transport failure is `503 PROXY_AUTH_UNAVAILABLE`, a non-JSON `200` body is `401`) and the token clock tolerance is `PROXY_CLOCK_SKEW_SECONDS` (10 s). A verifier exception that is not a `ValueError` or `TransportError` is logged once at WARNING with the class name and the reason `PROXY_VERIFIER_ERROR` only, and returns `401`.
+  - Residual: `BaseHTTPMiddleware` skips lifespan and websocket scopes. No websocket route exists today; use a pure ASGI middleware if one is ever added.
 - sinks: `USR_USER` writes and the local status the proxy trusts.
 
 ### S2 Workspace and membership
@@ -84,7 +91,7 @@ A FastAPI service on Cloud Run that owns PF-local users, workspaces, memberships
 - sinks: `disable_user`, `revoke_refresh_tokens`, and `USR_` status writes.
 
 ## Known gaps
-- K1 The service does not verify in code that the caller is the proxy runtime identity; it relies on Cloud Run IAM alone (`--no-allow-unauthenticated`, invoker granted to the proxy). The root rule requires a `pf-svc-*` backend to verify the proxy identity before trusting `X-PF-*`. Until it does, anyone with invoker permission can send any `X-PF-User-ID` and call introspection. No tracking issue was found when this file was written.
+None recorded.
 
 ## Global invariants
 - G1 No token, invitation token or request body is logged, and error responses carry stable codes, not internals. Enforced: `api.py` error mapping; `job.py` `process_batch` truncates `last_error`.

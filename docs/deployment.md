@@ -27,6 +27,15 @@ The Job is the only component that receives the minimum Identity Platform admini
 permission needed to disable users and revoke refresh tokens. `pf-svc-user` runtime does not
 receive that permission.
 
+## Proxy-token enforcement and rollback
+
+- `pf-svc-gateway-proxy` must keep sending `X-PF-Proxy-Token`; without it every route
+  except `GET /health` returns `401`.
+- `pf-svc-user` needs egress to `www.googleapis.com` to fetch Google certificates; if it
+  is blocked, routes return `503 PROXY_AUTH_UNAVAILABLE`.
+- Rollback: shift Cloud Run traffic to the previous `pf-svc-user` revision, then revert
+  the pull request.
+
 ## IAM separation
 
 Use separate service identities:
@@ -36,6 +45,11 @@ Use separate service identities:
 | Job runtime | Neon runtime role for `USR_USER`/`USR_IDENTITY_ACTION_OUTBOX`; project-scoped Identity Platform administration role after validating the exact required permissions |
 | Scheduler caller | Permission to execute this Cloud Run Job only; do not grant it Identity Platform administration |
 | Manual operator | Validated override permission to execute the Job; no database credentials and no service invoker role on `pf-svc-user` |
+
+The service also verifies in code that each request carries an ID token (`X-PF-Proxy-Token`)
+of the proxy service account for this service's URL (constants `PROXY_SERVICE_ACCOUNT_EMAIL`
+and `PROXY_TOKEN_AUDIENCE` in `api.py`); changing either requires a code change and a
+coordinated proxy deployment. The proxy must send that header before this change is deployed.
 
 Before deployment, confirm the provider's current role-to-permission mapping for the Identity
 Platform API and Cloud Run Job execution. Do not broaden roles to make a failed deployment pass.

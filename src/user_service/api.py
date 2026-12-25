@@ -1,13 +1,19 @@
 """HTTP adapters for the PF user service."""
 
+import asyncio
+import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi.responses import JSONResponse, Response
+from google.auth.exceptions import TransportError
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.oauth2 import id_token
 
 from user_service.api_types import (
     HealthResponse,
@@ -84,7 +90,87 @@ class InMemoryUserRepository:
         raise LookupError("USER_NOT_FOUND")
 
 
+# Public values (they already appear in the proxy workflows). Code constants: changing
+# the proxy service account or this service URL requires a code change.
+PROXY_SERVICE_ACCOUNT_EMAIL = (
+    "pf-svc-gateway-proxy@coreassistant-474022.iam.gserviceaccount.com"
+)
+PROXY_TOKEN_AUDIENCE = "https://pf-svc-user-yqd4p7fzaa-uc.a.run.app"
+PROXY_TOKEN_HEADER = "X-PF-Proxy-Token"
+PROXY_CLOCK_SKEW_SECONDS = 10
+PROXY_CERT_FETCH_TIMEOUT_SECONDS = 5
+
+logger = logging.getLogger(__name__)
+
+
+class _BoundedGoogleAuthRequest(GoogleAuthRequest):
+    """Certificate-fetch transport with a short default timeout (google-auth: 120 s)."""
+
+    def __call__(  # type: ignore[no-untyped-def]
+        self, url, method="GET", body=None, headers=None, timeout=None, **kwargs
+    ):
+        """Delegate to google-auth, bounding the call unless a timeout is given."""
+        return super().__call__(
+            url,
+            method,
+            body,
+            headers,
+            PROXY_CERT_FETCH_TIMEOUT_SECONDS if timeout is None else timeout,
+            **kwargs,
+        )
+
+
 app = FastAPI(title="pf-svc-user", version="0.1.0")
+
+
+def _reject(status_code: int, detail: str) -> JSONResponse:
+    """Build a stable error body without echoing any request value."""
+    return JSONResponse(status_code=status_code, content={"detail": detail})
+
+
+@app.middleware("http")
+async def require_proxy_caller(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """Allow only the verified proxy identity, before validation or any session."""
+    if request.method == "GET" and request.url.path == "/health":
+        return await call_next(request)
+    configured = (PROXY_SERVICE_ACCOUNT_EMAIL, PROXY_TOKEN_AUDIENCE)
+    if not all(isinstance(value, str) and value for value in configured):
+        return _reject(503, "PROXY_IDENTITY_NOT_CONFIGURED")
+    scheme, _, token = request.headers.get(PROXY_TOKEN_HEADER, "").partition(" ")
+    if scheme != "Bearer" or not token.strip():
+        return _reject(401, "PROXY_AUTH_REQUIRED")
+    try:
+        claims = await asyncio.to_thread(
+            id_token.verify_oauth2_token,
+            token.strip(),
+            _BoundedGoogleAuthRequest(),
+            audience=PROXY_TOKEN_AUDIENCE,
+            clock_skew_in_seconds=PROXY_CLOCK_SKEW_SECONDS,
+        )
+    except TransportError:
+        return _reject(503, "PROXY_AUTH_UNAVAILABLE")
+    except ValueError:  # google-auth signals an invalid token with ValueError
+        return _reject(401, "PROXY_AUTH_INVALID")
+    except Exception as error:  # noqa: BLE001 - a verifier bug still fails closed
+        logger.warning(
+            "proxy token verifier failed reason=PROXY_VERIFIER_ERROR error_class=%s",
+            type(error).__name__,
+        )
+        return _reject(401, "PROXY_AUTH_INVALID")
+    email = claims.get("email") if isinstance(claims, dict) else None
+    if (
+        not isinstance(claims, dict)
+        or claims.get("email_verified") is not True
+        or not isinstance(email, str)
+        or not email
+    ):
+        return _reject(401, "PROXY_AUTH_INVALID")
+    if email.lower() != PROXY_SERVICE_ACCOUNT_EMAIL.lower():
+        return _reject(403, "CALLER_NOT_PERMITTED")
+    return await call_next(request)
+
 
 # Captured once, at process start (module import time), to compute uptime.
 _START_TIME = time.monotonic()
