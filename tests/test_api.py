@@ -13,7 +13,7 @@ from user_service.database import (
 
 test_repository = InMemoryUserRepository(allowlisted_emails={"owner@example.com"})
 app.dependency_overrides[repository_dependency] = lambda: test_repository
-client = TestClient(app)
+client = TestClient(app, headers={"X-PF-Proxy-Token": "Bearer test-token"})
 
 
 @pytest.mark.parametrize(

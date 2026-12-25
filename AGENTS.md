@@ -45,7 +45,15 @@ It does not own monetary data, reference data, or payroll behavior.
 - **HTTP API:** [`docs/api.md`](docs/api.md) is the contract; update it with any route,
   schema, or error change, together with the `pf-postman` collection.
 - **Trusted context:** business routes trust only the `X-PF-User-ID` context produced
-  by `pf-svc-gateway-proxy`.
+  by `pf-svc-gateway-proxy`, and the service enforces this in code: middleware in
+  `api.py` requires `X-PF-Proxy-Token: Bearer <ID token>` on every route except
+  `GET /health` and checks it against the constants `PROXY_SERVICE_ACCOUNT_EMAIL` and
+  `PROXY_TOKEN_AUDIENCE` (code constants, no environment variable or disabling flag). Two more constants tune the verification:
+  `PROXY_CLOCK_SKEW_SECONDS = 10` (token clock tolerance) and
+  `PROXY_CERT_FETCH_TIMEOUT_SECONDS = 5` (Google certificate fetch timeout).
+  Changing the proxy service account or this service's URL requires a code change.
+  Tests for it live in `tests/contract/` (agent-protected; never edit them to pass);
+  the other tests use the autouse `proxy_identity` fixture in `tests/conftest.py`.
 - **Request correlation:** the root
   [`X-Request-ID` contract](https://github.com/mrturo-pf/pf-base/blob/main/AGENTS.md#shared-rules)
   applies. The service does not implement it yet; the gap is tracked

@@ -6,7 +6,8 @@ service.
 ## Overview
 
 This service owns local `USR_` behavior. Identity Platform remains the authentication
-authority: the service does not verify Google tokens. `pf-svc-gateway-proxy` verifies
+authority: the service verifies only the proxy's own ID token (`X-PF-Proxy-Token`), not
+end-user tokens. `pf-svc-gateway-proxy` verifies
 the JWT, calls the private introspection endpoint with trusted identity claims, and
 forwards the resulting `X-PF-User-ID` context to the business routes.
 

@@ -110,6 +110,15 @@ def pytest_unconfigure(config: pytest.Config) -> None:
         _STATE["container"] = None
 
 
+@pytest.fixture(autouse=True)
+def proxy_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the fake verifier accept the proxy identity; no production flag exists."""
+    from user_service import api
+
+    claims = {"email": api.PROXY_SERVICE_ACCOUNT_EMAIL, "email_verified": True}
+    monkeypatch.setattr(api.id_token, "verify_oauth2_token", lambda *_a, **_k: claims)
+
+
 @pytest_asyncio.fixture
 async def seed() -> AsyncIterator[Seeder]:
     """Provide a seeder bound to the integration database."""

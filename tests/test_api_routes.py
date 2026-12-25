@@ -18,7 +18,7 @@ from user_service.database import (
     workspace_repository_dependency,
 )
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-PF-Proxy-Token": "Bearer test-token"})
 HEADERS = {"X-PF-User-ID": "1"}
 WORKSPACE = WorkspaceResponse(id=1, name="Home", status="ACTIVE", is_administrator=True)
 INVITATION = InvitationCreateResponse(
