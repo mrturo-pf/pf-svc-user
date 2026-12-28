@@ -20,7 +20,14 @@
 #   #    PF_SVC_USER_DATABASE_URL only.
 #
 #   # 4. Keyless deployer service account (pf-svc-user-deployer):
-#   #    - project roles: run.admin, artifactregistry.writer, iam.serviceAccountUser
+#   #    - least-privilege roles (resource-level, not project-level):
+#   #        roles/run.developer on the Cloud Run service pf-svc-user
+#   #        roles/artifactregistry.writer on the repository pf-svc-user
+#   #        roles/iam.serviceAccountUser on pf-svc-user@<PROJECT>.iam.gserviceaccount.com
+#   #      Never grant iam.serviceAccountUser at project level: it lets the
+#   #      deployer act as any service account, including the proxy runtime
+#   #      identity that pf-svc-user trusts. The live deployer still holds
+#   #      project-level run.admin until the full IMP-036 scope.
 #   #    - roles/iam.workloadIdentityUser and roles/iam.serviceAccountTokenCreator
 #   #      for principalSet .../attribute.repository/mrturo-pf/pf-svc-user
 #   #    - roles/iam.serviceAccountTokenCreator on itself (mints the smoke-test
