@@ -4,7 +4,12 @@ import os
 from collections.abc import AsyncIterator
 
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from user_service.persistence import (
     SqlAlchemyInvitationRepository,
@@ -25,8 +30,18 @@ def create_database_engine(database_url: str):
     return create_async_engine(
         parsed_url,
         connect_args=connect_args,
+        pool_size=5,  # pf-db docs/connection-budget.md
+        max_overflow=0,
+        pool_recycle=300,
         pool_pre_ping=True,
     )
+
+
+# One engine per URL: the pool limit only holds if the engine is shared, and a
+# changed URL gets its own engine instead of being silently ignored.
+# shortcut: engines are never disposed, the process lifetime owns them; upgrade if
+# the URL can change at runtime
+_engines: dict[str, AsyncEngine] = {}
 
 
 def session_factory() -> async_sessionmaker[AsyncSession]:
@@ -35,8 +50,9 @@ def session_factory() -> async_sessionmaker[AsyncSession]:
     if not database_url:
         message = f"Missing required environment variable: {_DATABASE_URL_ENV}"
         raise RuntimeError(message)
-    engine = create_database_engine(database_url)
-    return async_sessionmaker(engine, expire_on_commit=False)
+    if database_url not in _engines:
+        _engines[database_url] = create_database_engine(database_url)
+    return async_sessionmaker(_engines[database_url], expire_on_commit=False)
 
 
 async def repository_dependency() -> AsyncIterator[SqlAlchemyUserRepository]:
