@@ -1,5 +1,7 @@
 """Unit tests for database wiring, the Identity Platform client, and the job."""
 
+import importlib
+from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
 
@@ -94,6 +96,76 @@ def test_create_database_engine_translates_libpq_options(
     assert captured["pool_pre_ping"] is True
 
 
+def test_create_database_engine_applies_connection_budget_pool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The engine is bounded by the pf-db connection budget (5 + 0 overflow)."""
+    captured: dict[str, Any] = {}
+
+    def fake_create(url: Any, **kwargs: Any) -> str:
+        captured.update(url=url, **kwargs)
+        return "engine"
+
+    monkeypatch.setattr(database, "create_async_engine", fake_create)
+
+    database.create_database_engine("postgresql+asyncpg://u:p@localhost/db")
+
+    assert captured["pool_size"] == 5
+    assert captured["max_overflow"] == 0
+    assert captured["pool_recycle"] == 300
+    assert captured["pool_pre_ping"] is True
+
+
+@pytest.fixture
+def fresh_database_module() -> Iterator[Any]:
+    """Reload the module so tests do not share engines.
+
+    Reloading resets the module-level engine cache `_engines`, which
+    `session_factory()` fills lazily, before and after each test.
+    """
+    importlib.reload(database)
+    yield database
+    importlib.reload(database)
+
+
+def test_session_factory_shares_one_engine(
+    monkeypatch: pytest.MonkeyPatch, fresh_database_module: Any
+) -> None:
+    """Every request reuses one lazily created engine instead of building its own."""
+    created: list[object] = []
+
+    def fake_create(_url: Any, **_kwargs: Any) -> object:
+        created.append(object())
+        return created[-1]
+
+    monkeypatch.setattr(fresh_database_module, "create_async_engine", fake_create)
+    monkeypatch.setenv("PF_SVC_USER_DATABASE_URL", "postgresql+asyncpg://u:p@h/db")
+
+    first = fresh_database_module.session_factory()
+    second = fresh_database_module.session_factory()
+
+    assert len(created) == 1, f"engine built {len(created)} times, expected 1"
+    assert first.kw["bind"] is second.kw["bind"] is created[0]
+
+
+def test_session_factory_requires_url_even_after_engine_exists(
+    monkeypatch: pytest.MonkeyPatch, fresh_database_module: Any
+) -> None:
+    """A cached engine never hides a missing URL."""
+    monkeypatch.setattr(
+        fresh_database_module, "create_async_engine", lambda *_a, **_k: object()
+    )
+    monkeypatch.setenv("PF_SVC_USER_DATABASE_URL", "postgresql+asyncpg://u:p@h/db")
+    fresh_database_module.session_factory()
+    monkeypatch.delenv("PF_SVC_USER_DATABASE_URL")
+
+    with pytest.raises(
+        RuntimeError,
+        match="Missing required environment variable: PF_SVC_USER_DATABASE_URL",
+    ):
+        fresh_database_module.session_factory()
+
+
 def test_session_factory_requires_dedicated_url(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -104,13 +176,15 @@ def test_session_factory_requires_dedicated_url(
         database.session_factory()
 
 
-def test_session_factory_builds_sessionmaker(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_session_factory_builds_sessionmaker(
+    monkeypatch: pytest.MonkeyPatch, fresh_database_module: Any
+) -> None:
     """A configured URL yields a session factory without connecting."""
     monkeypatch.setenv(
         "PF_SVC_USER_DATABASE_URL", "postgresql+asyncpg://u:p@localhost/db"
     )
 
-    factory = database.session_factory()
+    factory = fresh_database_module.session_factory()
 
     assert factory.kw["expire_on_commit"] is False
 
