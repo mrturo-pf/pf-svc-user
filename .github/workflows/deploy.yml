@@ -80,4 +80,7 @@ jobs:
       smoke_url: ''
       smoke_requires_auth: true
       trivy_ignorefile: .trivyignore
+      # Cap in-flight requests per instance near the DB pool size (pool_size=5,
+      # max_overflow=0); the reusable-workflow default is 80.
+      concurrency: 10
     secrets: inherit
